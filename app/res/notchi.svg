@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Notchi</title>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="8" x2="0" y2="248" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FF9A5C"/>
+      <stop offset="1" stop-color="#FF4D6D"/>
+    </linearGradient>
+    <clipPath id="clip"><rect x="8" y="8" width="240" height="240" rx="52"/></clipPath>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="url(#tile)"/>
+  <g clip-path="url(#clip)">
+    <path d="M32 6V8A14 14 0 0 1 46 22V66A46 46 0 0 0 92 112H164A46 46 0 0 0 210 66V22A14 14 0 0 1 224 8V6Z" fill="#0B0B0F"/>
+  </g>
+  <circle cx="95" cy="54.8" r="18" fill="#F5F5F5"/>
+  <circle cx="97.5" cy="57.8" r="8.5" fill="#0B0B0F"/>
+  <ellipse cx="72" cy="80.8" rx="10" ry="5" fill="#FF7A59"/>
+  <circle cx="161" cy="54.8" r="18" fill="#F5F5F5"/>
+  <circle cx="163.5" cy="57.8" r="8.5" fill="#0B0B0F"/>
+  <ellipse cx="184" cy="80.8" rx="10" ry="5" fill="#FF7A59"/>
+</svg>

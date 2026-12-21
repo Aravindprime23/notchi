@@ -1,0 +1,74 @@
+# La release de Notchi para Rusty Files (D150): al subir una etiqueta vX.Y.Z,
+# el CI público compila desde esa etiqueta para x64 y arm64, arma los zips con
+# notchi.exe en la raíz y los publica en la release con sus SHA-256 y la
+# entrada para addons.json. Ningún zip se sube a mano.
+
+name: release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        target: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+    steps:
+      - uses: actions/checkout@v4
+      # Sin acciones de terceros en lo que compila la release: rustup ya viene
+      # en windows-latest.
+      - name: Rust estable
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+      - name: La etiqueta es la versión de Cargo.toml
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "La etiqueta ${{ github.ref_name }} no es v$v" }
+      - name: Tests
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        run: cargo test --workspace --locked
+      - name: Build
+        run: cargo build -p notchi --release --locked --target ${{ matrix.target }}
+      - name: Zip
+        shell: pwsh
+        run: ./tools/package_addon.ps1 -Repo "${{ github.repository }}" -Target ${{ matrix.target }} -NoBuild
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zip-${{ matrix.target }}
+          path: dist/notchi-*.zip
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          pattern: zip-*
+          merge-multiple: true
+      # Solo escribe la entrada y el icono: los zips son los del paso anterior.
+      - name: Entrada para addons.json
+        shell: pwsh
+        run: |
+          ./tools/package_addon.ps1 -Repo "${{ github.repository }}" -EntryOnly
+          Get-ChildItem dist\notchi-*.zip | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content dist\SHA256SUMS.txt
+          Get-Content dist\addons-entry.json
+      - name: Publicar la release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $v = "${{ github.ref_name }}".TrimStart('v')
+          gh release create "${{ github.ref_name }}" --title "Notchi $v" --notes "Compilado por este CI desde ${{ github.ref_name }} (${{ github.sha }})." `
+            "dist/notchi-$v-x64.zip" "dist/notchi-$v-arm64.zip" dist/notchi-256.png dist/addons-entry.json dist/SHA256SUMS.txt
