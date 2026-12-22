@@ -22,6 +22,12 @@ const BTN_Y: f32 = 109.0;
 const BAR_Y: f32 = 87.0;
 /// Ancho del deslizador de volumen que aparece junto al altavoz.
 pub const VOLUME_W: f32 = 72.0;
+/// Ancho de la miniatura de un vídeo (su alto es [`ART`]) y donde empiezan
+/// sus textos.
+pub const VIDEO_ART_W: f32 = 110.0;
+pub const VIDEO_TEXT_X: f32 = 144.0;
+/// Segundos que saltan −10 y +10.
+pub const SKIP_S: f64 = 10.0;
 /// Margen derecho del tiempo restante.
 const RIGHT_MARGIN: f32 = 25.0;
 /// En modo Letras, el separador vertical y donde empieza la columna de letra.
@@ -43,6 +49,10 @@ pub struct Layout {
     pub lyrics_btn: Rect,
     pub volume_btn: Rect,
     pub volume_slider: Rect,
+    /// Solo con un vídeo (vacíos con música): −10 s, +10 s e ir a su ventana.
+    pub back: Rect,
+    pub forward: Rect,
+    pub open_btn: Rect,
 }
 
 /// La disposición para un cuerpo `body` (420×140, o 520×140 en modo Letras,
@@ -83,6 +93,49 @@ pub fn layout(body: Rect, lyrics_mode: bool) -> Layout {
         lyrics_btn: square_at(x0 + 53.0, btn_y, BTN),
         volume_btn,
         volume_slider,
+        back: Rect::new(0.0, 0.0, 0.0, 0.0),
+        forward: Rect::new(0.0, 0.0, 0.0, 0.0),
+        open_btn: Rect::new(0.0, 0.0, 0.0, 0.0),
+    }
+}
+
+/// La disposición con un vídeo (D157), para un cuerpo de 420×140: la miniatura
+/// apaisada, los textos a su derecha y −10 y +10 junto a la pausa. Lo demás no
+/// se mueve respecto a la música. El deslizador del volumen ocupa el sitio de
+/// "siguiente", que se retira mientras está desplegado.
+pub fn video_layout(body: Rect) -> Layout {
+    let l = layout(body, false);
+    let text = |r: Rect| Rect::new(body.x + VIDEO_TEXT_X, r.y, r.right() - body.x - VIDEO_TEXT_X, r.h);
+    let back = Rect::new(l.play.x - BTN_GAP - SKIP_W, l.play.y, SKIP_W, BTN);
+    let forward = Rect::new(l.play.right() + BTN_GAP, l.play.y, SKIP_W, BTN);
+    Layout {
+        art: Rect::new(l.art.x, l.art.y, VIDEO_ART_W, ART),
+        title: text(l.title),
+        artist: text(l.artist),
+        prev: Rect::new(back.x - BTN_GAP - SKIP_W, back.y, SKIP_W, BTN),
+        next: Rect::new(forward.right() + BTN_GAP, forward.y, SKIP_W, BTN),
+        back,
+        forward,
+        // El sitio de las letras pasa a la ventana, y las letras, a su lado.
+        open_btn: l.lyrics_btn,
+        lyrics_btn: Rect::new(l.lyrics_btn.right() + BTN_GAP, l.lyrics_btn.y, BTN, BTN),
+        ..l
+    }
+}
+
+/// Adónde saltar al pulsar −10 o +10, sin salirse del vídeo; None sin duración
+/// (un directo).
+pub fn skip_target(t: &Timeline, now: f64, delta_s: f64) -> Option<f64> {
+    t.has_duration().then(|| (t.position_at(now) + delta_s).clamp(0.0, t.duration_s))
+}
+
+/// El lado mayor, en píxeles, al que decodificar una imagen de `w`×`h` cuando
+/// la carátula cuadrada mide `side_px`: la de un vídeo se dibuja más ancha.
+pub fn art_limit(w: u32, h: u32, side_px: u32) -> u32 {
+    if crate::nowplaying::is_wide_art(w, h) {
+        (side_px as f32 * VIDEO_ART_W / ART).round() as u32
+    } else {
+        side_px
     }
 }
 
@@ -176,6 +229,55 @@ mod tests {
             l.next
         );
         assert_eq!(l.volume_slider.w, VOLUME_W);
+    }
+
+    #[test]
+    fn video_layout_matches_the_spec() {
+        let body = Rect::new(0.0, 0.0, 420.0, 140.0);
+        let (v, m) = (video_layout(body), layout(body, false));
+        assert_eq!(v.art, Rect::new(22.0, 12.0, 110.0, 62.0));
+        assert_eq!((v.title.x, v.artist.x), (144.0, 144.0));
+        assert_eq!((v.title.right(), v.artist.right()), (395.0, 395.0));
+        // Lo que no cambia respecto a la música.
+        assert_eq!((v.bar, v.elapsed, v.remaining), (m.bar, m.elapsed, m.remaining));
+        assert_eq!((v.play, v.volume_btn, v.volume_slider), (m.play, m.volume_btn, m.volume_slider));
+        // De izquierda a derecha: ventana, letras | anterior, −10, pausa,
+        // +10, siguiente | volumen.
+        assert_eq!((v.open_btn.center().x, v.lyrics_btn.center().x), (53.0, 83.0));
+        assert_eq!((v.prev.x, v.back.x, v.forward.x, v.next.x), (116.0, 152.0, 240.0, 276.0));
+        let row = [v.open_btn, v.lyrics_btn, v.prev, v.back, v.play, v.forward, v.next, v.volume_btn];
+        for p in row.windows(2) {
+            assert!(p[1].x - p[0].right() >= BTN_GAP, "{:?} junto a {:?}", p[0], p[1]);
+        }
+        assert!(row.iter().all(|r| r.bottom() <= 120.0));
+        // Sigue al origen del cuerpo, como la de música.
+        assert_eq!(video_layout(Rect::new(100.0, 50.0, 420.0, 140.0)).back.x, 252.0);
+    }
+
+    #[test]
+    fn music_has_no_video_buttons() {
+        for (w, lyrics) in [(420.0, false), (520.0, true)] {
+            let l = layout(Rect::new(0.0, 0.0, w, 140.0), lyrics);
+            assert!([l.back, l.forward, l.open_btn].iter().all(|r| r.w == 0.0));
+        }
+    }
+
+    #[test]
+    fn skipping_stays_inside_the_video() {
+        let t = Timeline::new(4.0, 100.0, 0.0, false);
+        assert_eq!(skip_target(&t, 0.0, -SKIP_S), Some(0.0));
+        assert_eq!(skip_target(&t, 0.0, SKIP_S), Some(14.0));
+        assert_eq!(skip_target(&Timeline::new(95.0, 100.0, 0.0, false), 0.0, SKIP_S), Some(100.0));
+        // En marcha cuenta desde donde va ahora, no desde el último informe.
+        assert_eq!(skip_target(&Timeline::new(20.0, 100.0, 0.0, true), 5.0, SKIP_S), Some(35.0));
+        assert_eq!(skip_target(&Timeline::new(20.0, 0.0, 0.0, true), 5.0, SKIP_S), None, "un directo");
+    }
+
+    #[test]
+    fn only_wide_art_is_decoded_bigger() {
+        assert_eq!(art_limit(300, 300, 62), 62, "la música, como hasta ahora");
+        assert_eq!(art_limit(1280, 720, 62), 110);
+        assert_eq!(art_limit(1280, 720, 155), 275);
     }
 
     #[test]

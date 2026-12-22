@@ -467,6 +467,11 @@ pub struct Settings {
     /// cualquier estilo (v3, D117). El cristal solo corre con él (D118).
     #[serde(deserialize_with = "or_bool::<_, false>")]
     pub hide_in_capture: bool,
+    /// Como complemento, el notch sigue la skin de Rusty Files (D157): su
+    /// tema, su énfasis y su fondo deciden el estilo y el cristal. Apagado de
+    /// serie; los ajustes propios del estilo y del cristal se guardan.
+    #[serde(deserialize_with = "or_bool::<_, false>")]
+    pub follow_rusty_skin: bool,
     #[serde(deserialize_with = "lenient")]
     pub monitor: MonitorChoice,
     #[serde(deserialize_with = "lenient")]
@@ -504,6 +509,9 @@ pub struct Settings {
     /// El ecualizador del notch cerrado.
     #[serde(deserialize_with = "or_bool::<_, true>")]
     pub equalizer: bool,
+    /// La miniatura del vídeo que suena en el notch cerrado (D161).
+    #[serde(deserialize_with = "or_bool::<_, true>")]
+    pub video_thumb: bool,
     /// La fecha completa junto a la hora en el notch cerrado (D126).
     #[serde(deserialize_with = "or_bool::<_, false>")]
     pub clock_date: bool,
@@ -541,6 +549,7 @@ impl Default for Settings {
             scale: 1.0,
             hide_fullscreen: true,
             hide_in_capture: false,
+            follow_rusty_skin: false,
             monitor: MonitorChoice::Primary,
             pomodoro: PomodoroSettings::default(),
             water: WaterSettings::default(),
@@ -557,6 +566,7 @@ impl Default for Settings {
             mascot_after_s: 90,
             lyrics_online: true,
             equalizer: true,
+            video_thumb: true,
             clock_date: false,
             time_format: TimeFormat::System,
             date_format: DateFormat::Full,
@@ -746,6 +756,7 @@ mod tests {
     #[test]
     fn defaults_match_spec() {
         let s = Settings::default();
+        assert!(s.video_thumb);
         assert_eq!(
             (
                 s.water.goal_ml,
@@ -988,7 +999,8 @@ b	c"
         s.pages.music = false;
         assert!(needs(&s).media && !needs(&s).lyrics, "sin Música con el ecualizador");
         s.equalizer = false;
-        assert!(!needs(&s).media);
+        assert!(!needs(&s).media, "la miniatura sola no arranca los medios");
+        assert!(s.video_thumb);
         let mut k = Settings::default();
         k.huds.caps_lock = false;
         k.huds.language = false;
@@ -1086,6 +1098,11 @@ b	c"
         assert!(s.minimal);
         assert_eq!(s.water.goal_ml, 1500);
         assert_eq!(s.monitor, MonitorChoice::Primary);
+        assert!(!s.follow_rusty_skin, "un archivo de antes no sigue la skin de Rusty Files");
+        let s: Settings = serde_json::from_str(r#"{"follow_rusty_skin":true}"#).unwrap();
+        assert!(s.follow_rusty_skin);
+        let s: Settings = serde_json::from_str(r#"{"follow_rusty_skin":"sí"}"#).unwrap();
+        assert!(!s.follow_rusty_skin, "un valor ilegible toma el de serie");
     }
 
     #[test]

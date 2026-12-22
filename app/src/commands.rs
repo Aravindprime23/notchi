@@ -84,6 +84,8 @@ pub enum Command {
     RefreshDevices,
     /// Al reproductor activo.
     Media(MediaCmd),
+    /// Traer al frente la ventana de lo que suena (D159).
+    ShowMediaWindow,
     /// Volumen maestro, 0..=1.
     SetVolume(f32),
     /// Silenciar (true) o quitar el silencio del volumen maestro.

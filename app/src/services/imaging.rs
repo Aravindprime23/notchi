@@ -1,4 +1,4 @@
-//! Decodificación de imágenes con WIC (carátulas). [`decode_bytes`] corre en
+//! Decodificación de imágenes con WIC (carátulas). [`decode_art`] corre en
 //! el hilo que llama: entra en el apartamento multihilo si el hilo aún no
 //! tiene ninguno y también funciona dentro de un STA existente.
 //!
@@ -38,9 +38,10 @@ pub(crate) fn wic_factory() -> WinResult<IWICImagingFactory> {
     unsafe { CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER) }
 }
 
-/// Decodifica una imagen codificada (PNG/JPEG/BMP/…) a BGRA premultiplicado,
-/// reducida para que el lado mayor sea como mucho `max_px`.
-pub fn decode_bytes(bytes: &[u8], max_px: u32) -> Result<Image, String> {
+/// Decodifica la carátula o la miniatura de lo que suena (PNG/JPEG/BMP/…) a
+/// BGRA premultiplicado, al tamaño al que se dibuja (O31): `side_px` de lado
+/// como mucho, o más ancha si es la de un vídeo.
+pub fn decode_art(bytes: &[u8], side_px: u32) -> Result<Image, String> {
     if bytes.is_empty() {
         return Err("no image data".into());
     }
@@ -49,10 +50,10 @@ pub fn decode_bytes(bytes: &[u8], max_px: u32) -> Result<Image, String> {
     }
     let _com = ComInit::new(COINIT_MULTITHREADED);
     let factory = wic_factory().map_err(|e| format!("WIC unavailable: {e}"))?;
-    unsafe { decode_with(&factory, bytes, max_px) }.map_err(|e| format!("image decode failed: {e}"))
+    unsafe { decode_with(&factory, bytes, side_px) }.map_err(|e| format!("image decode failed: {e}"))
 }
 
-unsafe fn decode_with(factory: &IWICImagingFactory, bytes: &[u8], max_px: u32) -> WinResult<Image> {
+unsafe fn decode_with(factory: &IWICImagingFactory, bytes: &[u8], side_px: u32) -> WinResult<Image> {
     // El stream lee `bytes` en el sitio; todo objeto WIC creado aquí se
     // libera antes de volver, así que el préstamo los sobrevive.
     let stream = factory.CreateStream()?;
@@ -61,6 +62,7 @@ unsafe fn decode_with(factory: &IWICImagingFactory, bytes: &[u8], max_px: u32) -
     let frame = decoder.GetFrame(0)?;
     let source: IWICBitmapSource = frame.cast()?;
     let (w, h) = source_size(&source)?;
+    let max_px = notchi_core::music_layout::art_limit(w, h, side_px);
     let limit = if max_px == 0 { MAX_DECODE_PX } else { max_px.min(MAX_DECODE_PX) };
     let (tw, th) = fit_within(w, h, limit);
     let pixels = to_pbgra(factory, &source, (w, h), (tw, th))?;
@@ -188,19 +190,43 @@ mod tests {
 
     #[test]
     fn decodes_a_tiny_bmp() {
-        let img = decode_bytes(&tiny_bmp(), 160).expect("a decoded image");
+        let img = decode_art(&tiny_bmp(), 160).expect("a decoded image");
         assert_eq!((img.width, img.height, img.pixels.len()), (2, 2, 16));
         // Primera fila (arriba): azul opaco en BGRA premultiplicado.
         assert_eq!(&img.pixels[0..4], &[255, 0, 0, 255]);
         assert_eq!(&img.pixels[4..8], &[255, 255, 255, 255]);
         // Reducida a 1 px de lado mayor.
-        let small = decode_bytes(&tiny_bmp(), 1).expect("a scaled image");
+        let small = decode_art(&tiny_bmp(), 1).expect("a scaled image");
         assert_eq!((small.width, small.height), (1, 1));
+    }
+
+    /// Un BMP gris de `w`×`h` a 24 bits.
+    fn gray_bmp(w: u32, h: u32) -> Vec<u8> {
+        let row = (w * 3).div_ceil(4) * 4;
+        let mut b = b"BM".to_vec();
+        for v in [54 + row * h, 0, 54, 40, w, h] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.extend_from_slice(&[1, 0, 24, 0]);
+        for v in [0, row * h, 2835, 2835, 0, 0] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.resize((54 + row * h) as usize, 128);
+        b
+    }
+
+    #[test]
+    fn a_video_thumbnail_keeps_its_height() {
+        // La de una canción, como hasta ahora; la de un vídeo, más ancha.
+        let size = |bmp: Vec<u8>| decode_art(&bmp, 62).map(|i| (i.width, i.height)).expect("a decoded image");
+        assert_eq!(size(gray_bmp(300, 300)), (62, 62));
+        assert_eq!(size(gray_bmp(480, 270)), (110, 62));
+        assert_eq!(size(gray_bmp(30, 20)), (30, 20), "nunca amplía");
     }
 
     #[test]
     fn garbage_is_an_error() {
-        assert!(decode_bytes(b"no es una imagen", 160).is_err());
-        assert!(decode_bytes(b"", 160).is_err());
+        assert!(decode_art(b"no es una imagen", 160).is_err());
+        assert!(decode_art(b"", 160).is_err());
     }
 }

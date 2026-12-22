@@ -29,11 +29,7 @@ pub fn remember_launch(args: &[String]) {
 /// portátil, edición de la Store), de los argumentos con que Rusty Files abrió
 /// Notchi. `None` si sigue al sistema o no hay Rusty Files. Solo se lee.
 pub fn rusty_files_setting(key: &str) -> Option<String> {
-    let dir = std::env::var_os("RUSTYFILES_CONFIG_DIR")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("APPDATA").map(|a| Path::new(&a).join("rustyfiles")));
-    let from_file = dir.and_then(|d| std::fs::read_to_string(d.join("settings.toml")).ok());
+    let from_file = rusty_files_dir().and_then(|d| std::fs::read_to_string(d.join("settings.toml")).ok());
     let value = match &from_file {
         Some(toml) => notchi_core::addon::rusty_files_value(toml, key).map(str::to_string),
         None => {
@@ -49,6 +45,75 @@ pub fn rusty_files_setting(key: &str) -> Option<String> {
         }
     };
     notchi_core::addon::fixed(value.as_deref()).map(str::to_string)
+}
+
+/// La carpeta de ajustes de Rusty Files: la de `RUSTYFILES_CONFIG_DIR` (sus
+/// copias de prueba) o `%APPDATA%\rustyfiles`.
+fn rusty_files_dir() -> Option<PathBuf> {
+    std::env::var_os("RUSTYFILES_CONFIG_DIR")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("APPDATA").map(|a| Path::new(&a).join("rustyfiles")))
+}
+
+/// La skin de Rusty Files (D157): su lado (claro u oscuro, también cuando
+/// sigue a Windows) y su énfasis, del tema de la tienda que tenga puesto, de
+/// su color propio o de la paleta de Windows. Solo se lee: unos pocos KB del
+/// disco y dos valores del registro, cuando se abre el notch o Windows avisa
+/// de un cambio.
+pub fn rusty_skin() -> notchi_core::rusty_skin::Skin {
+    use notchi_core::addon::rusty_files_value;
+    use notchi_core::rusty_skin::{parse_hex, theme_accent, theme_folder_ok, toml_text, Accents, HyperGlass, Skin};
+    let dark = crate::settings_window::windows_dark(false);
+    // El fondo y los deslizadores de su cristal, de una sola lectura; sin
+    // archivo (copia portátil, Store), Mica y los de serie.
+    let toml = rusty_files_dir()
+        .and_then(|d| std::fs::read_to_string(d.join("settings.toml")).ok())
+        .unwrap_or_default();
+    let num = |key: &str| rusty_files_value(&toml, key).and_then(|v| v.parse::<u8>().ok());
+    let hg = HyperGlass {
+        frost: num("hg_frost"),
+        tint: num("hg_tint"),
+        refraction: num("hg_refraction"),
+        saturation: num("hg_saturation"),
+    };
+    let backdrop = rusty_files_value(&toml, "backdrop").unwrap_or("mica");
+    let from_theme = rusty_files_setting("theme_folder")
+        .filter(|n| theme_folder_ok(n))
+        .and_then(|n| rusty_files_dir().map(|d| d.join("themes").join(n).join("theme.toml")))
+        .and_then(|p| std::fs::read(p).ok())
+        .and_then(|b| toml_text(&b))
+        .and_then(|t| theme_accent(&t, dark));
+    let own = rusty_files_setting("accent_color").and_then(|c| parse_hex(&c));
+    let accents = Accents {
+        from_theme,
+        own,
+        windows: windows_accent_palette(),
+    };
+    Skin::new(dark, backdrop, hg, accents)
+}
+
+/// Los tonos del énfasis de Windows (`Explorer\Accent\AccentPalette`).
+fn windows_accent_palette() -> Option<[u32; 7]> {
+    use windows::core::w;
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
+    let mut raw = [0u8; 32];
+    let mut size = raw.len() as u32;
+    let ok = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent"),
+            w!("AccentPalette"),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(raw.as_mut_ptr() as *mut core::ffi::c_void),
+            Some(&mut size),
+        )
+    };
+    if ok.is_err() {
+        return None;
+    }
+    notchi_core::rusty_skin::palette_shades(&raw[..size as usize])
 }
 
 /// La versión de este exe, empaquetada para compararla.

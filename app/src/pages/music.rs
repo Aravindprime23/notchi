@@ -11,12 +11,17 @@ use crate::state::AppState;
 use crate::ui::{wid, PillStyle, Ui};
 use notchi_core::geom::{palette, Point, Rect};
 use notchi_core::i18n::Text;
-use notchi_core::music_layout::{fmt_times, layout, mute_command, volume_command, Layout, ART};
+use notchi_core::music_layout::{fmt_times, layout, mute_command, skip_target, video_layout, volume_command, Layout, SKIP_S};
+use notchi_core::nowplaying::video_line;
 use notchi_core::spring::Spring;
 use notchi_core::timeline::Timeline;
 
 // Textos de la interfaz (en español, D111).
 const NOTHING_PLAYING: Text = Text::new("No suena nada", "Nothing playing");
+
+/// Los botones de saltar dentro de un vídeo, iguales en los dos idiomas.
+const BACK: &str = "−10";
+const FORWARD: &str = "+10";
 
 /// Tamaño del texto de artista y álbum.
 const ARTIST_SIZE: f32 = 11.5;
@@ -50,7 +55,9 @@ impl Default for MusicUi {
 /// columna izquierda del modo Letras.
 pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect, lyrics_mode: bool) {
     let now = ui.now;
-    let l = layout(body, lyrics_mode);
+    // En modo Letras no hay sitio para la miniatura entera ni para ±10 s.
+    let video = !lyrics_mode && st.media.as_ref().is_some_and(|m| m.is_video());
+    let l = if video { video_layout(body) } else { layout(body, lyrics_mode) };
     let mu = &mut st.ui.music;
     let dt = if mu.last_t == 0.0 {
         0.0
@@ -73,7 +80,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect, lyrics_mode: bool) {
     if !mu.art_scale.is_settled() {
         ui.request_anim();
     }
-    let art_r = Rect::from_center(l.art.center(), ART * mu.art_scale.value, ART * mu.art_scale.value);
+    let art_r = Rect::from_center(l.art.center(), l.art.w * mu.art_scale.value, l.art.h * mu.art_scale.value);
     match &m.art {
         Some(img) => ui.c.image(img, art_r, ART_RADIUS),
         None => {
@@ -84,7 +91,10 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect, lyrics_mode: bool) {
 
     // --- textos
     ui.c.text(&m.title, l.title, &TextStyle::headline().color(palette::TEXT));
-    let artist_line = if m.album.trim().is_empty() {
+    let artist_line = if video {
+        // Sin título, el nombre de la app ya está en la primera línea.
+        video_line(&m.artist, if m.untitled { "" } else { &m.app_name })
+    } else if m.album.trim().is_empty() {
         m.artist.clone()
     } else {
         format!("{} - {}", m.artist, m.album)
@@ -129,8 +139,39 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect, lyrics_mode: bool) {
     if ui.pill(wid("music.play"), l.play, "", Some(play_icon), play_style).clicked && m.can_play_pause {
         cmds.push(Command::Media(MediaCmd::PlayPause));
     }
-    if ui.pill(wid("music.next"), l.next, "", Some(Icon::Next), skip(m.can_next)).clicked && m.can_next {
+    // Con un vídeo, "siguiente" cede su sitio al deslizador del volumen
+    // mientras está desplegado: se desvanece y no se puede pulsar.
+    let covered = if video && st.volume.known {
+        mu.volume_reveal.value.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    if covered > 0.02 {
+        let icon = Rect::from_center(l.next.center(), 13.0, 13.0);
+        let color = if m.can_next { palette::TEXT } else { palette::DISABLED };
+        ui.c.with_alpha(1.0 - covered, |c| {
+            c.fill_rrect(l.next, l.next.h / 2.0, palette::SURFACE);
+            c.icon(Icon::Next, icon, color);
+        });
+    } else if ui.pill(wid("music.next"), l.next, "", Some(Icon::Next), skip(m.can_next)).clicked && m.can_next {
         cmds.push(Command::Media(MediaCmd::Next));
+    }
+    if video {
+        for (id, r, label, delta) in [("music.back", l.back, BACK, -SKIP_S), ("music.forward", l.forward, FORWARD, SKIP_S)] {
+            let to = skip_target(&m.timeline, now, delta).filter(|_| m.can_seek);
+            if ui.pill(wid(id), r, label, None, skip(to.is_some())).clicked {
+                cmds.extend(to.map(|s| Command::Media(MediaCmd::Seek(s))));
+            }
+        }
+    }
+
+    // --- ir a la ventana del vídeo
+    if video
+        && ui
+            .pill(wid("music.open"), l.open_btn, "", Some(Icon::Open), PillStyle::Utility)
+            .clicked
+    {
+        cmds.push(Command::ShowMediaWindow);
     }
 
     // --- letras

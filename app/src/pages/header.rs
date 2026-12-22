@@ -39,8 +39,9 @@ const ARROW_RIGHT_X: f32 = 395.0;
 const DOTS_HOVER_HALF: (f32, f32) = (90.0, 12.0);
 /// Ancho de página para el que están pensadas las posiciones fijas.
 const BASE_W: f32 = 420.0;
-/// Centro de la batería en la página de 420; la fecha empieza 17 dp después.
+/// Centro de la batería en la página de 420, y lo que hay hasta la fecha.
 const BATTERY_X: f32 = 146.0;
+const DATE_GAP: f32 = 17.0;
 /// En modo Letras, el centro de la batería: su borde izquierdo en la columna
 /// de texto de Música (x=100), a la derecha de la carátula (D118).
 const LYRICS_BATTERY_X: f32 = 100.0 + crate::activities::RING_D / 2.0;
@@ -162,6 +163,21 @@ pub fn status_shift(body_w: f32) -> f32 {
     }
 }
 
+/// Dónde empieza lo que haya más a la izquierda en la barra de estado de la
+/// página de 420: el "+N" o el primer anillo de dispositivo, el anillo del PC
+/// o la fecha.
+fn status_left(pc_ring: bool, devices: Option<&DeviceBar>) -> f32 {
+    let r = crate::activities::RING_D / 2.0;
+    let pc = if pc_ring { BATTERY_X - r } else { BATTERY_X + DATE_GAP };
+    devices.map_or(pc, |b| b.more.map(|m| m.0.x).or(b.rings.first().map(|r| r.x)).unwrap_or(pc))
+}
+
+/// Cuánto se desplaza la barra de estado con un vídeo en la página Música:
+/// lo justo para que nada pise la miniatura, alineada con el título (D158).
+fn video_shift(left: f32) -> f32 {
+    (notchi_core::music_layout::VIDEO_TEXT_X - left).max(0.0)
+}
+
 /// Cuánto se desplaza lo que va centrado (barra de estado, puntos) en un
 /// cuerpo más ancho que la página de 420 (el modo Letras).
 fn center_shift(body_w: f32) -> f32 {
@@ -232,18 +248,25 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
     let toggles = st.settings.pages;
     // --- barra de estado
     let cy = body.y + TOP_Y;
-    let shift = status_shift(body.w);
-    draw_battery_ring(ui, &st.power, Point::new(body.x + shift + BATTERY_X, cy));
+    let lyrics = body.w > BASE_W;
     // En el modo Letras no hay sitio a la izquierda (la carátula).
-    if shift == 0.0 {
-        draw_device_rings(ui, st, body, cy);
+    let bar = if lyrics { None } else { device_bar(st) };
+    let video = page == PageKind::Music && st.media.as_ref().is_some_and(|m| m.is_video());
+    let shift = if video && !lyrics {
+        video_shift(status_left(has_pc_ring(st), bar.as_ref()))
+    } else {
+        status_shift(body.w)
+    };
+    draw_battery_ring(ui, &st.power, Point::new(body.x + shift + BATTERY_X, cy));
+    if let Some(bar) = bar {
+        draw_device_rings(ui, st, &bar, Point::new(body.x + shift, body.y));
     }
     let date = winfmt::date_short(&st.local);
     let time = winfmt::time_short(&st.local, st.settings.time_format);
     let date_st = TextStyle::footnote().color(palette::TEXT_DIM);
     let time_st = TextStyle::footnote().weight(crate::gfx::Weight::Semibold).tabular();
     let dw = ui.c.measure(&date, &date_st, 200.0).0;
-    let x0 = body.x + shift + BATTERY_X + 17.0;
+    let x0 = body.x + shift + BATTERY_X + DATE_GAP;
     ui.c.text(&date, Rect::new(x0, cy - 10.0, dw + 2.0, 20.0), &date_st);
     ui.c.text(&time, Rect::new(x0 + dw + 6.0, cy - 10.0, 80.0, 20.0), &time_st);
 
@@ -353,28 +376,35 @@ fn hull(a: Rect, b: Rect) -> Rect {
     Rect::new(x, y, a.right().max(b.right()) - x, a.bottom().max(b.bottom()) - y)
 }
 
-/// Los anillos de los dispositivos (spec de dispositivos, 6.1); un clic abre
-/// la página Dispositivos si está encendida.
-fn draw_device_rings(ui: &mut Ui, st: &mut AppState, body: Rect, cy: f32) {
+/// Si la barra de estado lleva el anillo de la batería del PC.
+fn has_pc_ring(st: &AppState) -> bool {
+    st.power.has_battery && st.power.percent.is_some()
+}
+
+/// Los anillos de dispositivo que tocan en la barra de estado, si hay.
+fn device_bar(st: &AppState) -> Option<DeviceBar> {
     let s = &st.settings.devices;
     if !(s.enabled && s.in_bar) {
-        return;
+        return None;
     }
     let (shown, rest) = st.devices.bar(&s.hidden, BAR_DEVICES);
-    if shown.is_empty() {
-        return;
-    }
-    let pc_ring = st.power.has_battery && st.power.percent.is_some();
-    let bar = device_ring_rects(device_rings_right(pc_ring), cy - body.y, shown.len(), rest);
+    (!shown.is_empty()).then(|| device_ring_rects(device_rings_right(has_pc_ring(st)), TOP_Y, shown.len(), rest))
+}
+
+/// Los anillos de los dispositivos (spec de dispositivos, 6.1) de `bar`, con
+/// su origen en `at`; un clic abre la página Dispositivos si está encendida.
+fn draw_device_rings(ui: &mut Ui, st: &mut AppState, bar: &DeviceBar, at: Point) {
+    let s = &st.settings.devices;
+    let (shown, _) = st.devices.bar(&s.hidden, BAR_DEVICES);
     let threshold = s.low_threshold;
     let mut area: Option<Rect> = None;
     for (d, r) in shown.iter().zip(&bar.rings) {
-        let r = Rect::new(body.x + r.x, body.y + r.y, r.w, r.h);
+        let r = Rect::new(at.x + r.x, at.y + r.y, r.w, r.h);
         draw_device_ring(ui, d, r.center(), threshold);
         area = Some(area.map_or(r, |a| hull(a, r)));
     }
     if let Some((r, n)) = bar.more {
-        let r = Rect::new(body.x + r.x, body.y + r.y, r.w, r.h);
+        let r = Rect::new(at.x + r.x, at.y + r.y, r.w, r.h);
         let st_more = TextStyle::footnote().color(palette::TEXT_DIM).right().tabular();
         ui.c.text(&format!("+{n}"), r, &st_more);
         area = Some(area.map_or(r, |a| hull(a, r)));
@@ -419,6 +449,29 @@ mod tests {
     }
 
     #[test]
+    fn the_status_bar_clears_the_video_thumbnail() {
+        use notchi_core::music_layout::{video_layout, VIDEO_TEXT_X};
+        let art = video_layout(Rect::new(0.0, 0.0, 420.0, 140.0)).art;
+        let more = device_ring_rects(device_rings_right(true), TOP_Y, 2, 3);
+        let rings = device_ring_rects(device_rings_right(false), TOP_Y, 1, 0);
+        for left in [
+            status_left(true, None),
+            status_left(true, Some(&more)),
+            status_left(false, Some(&rings)),
+        ] {
+            // Lo de más a la izquierda queda alineado con el título.
+            let shift = video_shift(left);
+            assert_eq!(left + shift, VIDEO_TEXT_X, "{left}");
+            assert!(left + shift >= art.right() + 8.0);
+            // Con todo puesto, la fecha y la hora (unos 120 dp en 12 h) no
+            // llegan a la flecha.
+            assert!(BATTERY_X + 17.0 + shift + 120.0 <= ARROW_RIGHT_X - ARROW / 2.0 - 8.0, "{shift}");
+        }
+        // Sin anillos la fecha ya queda a la derecha: no se mueve.
+        assert_eq!(video_shift(status_left(false, None)), 0.0);
+    }
+
+    #[test]
     fn arrows_and_dots_follow_the_body_width() {
         // Página de 420: como siempre.
         assert_eq!(arrow_right_x(420.0), 395.0);
@@ -452,7 +505,7 @@ mod tests {
     #[test]
     fn music_controls_stay_clear_of_the_page_dots() {
         use notchi_core::geom::Rect;
-        use notchi_core::music_layout::layout;
+        use notchi_core::music_layout::{layout, video_layout};
         // La barra de iconos se pinta y se registra después de la página:
         // un botón de Música dentro de su zona quedaba tapado al pasar el
         // ratón y su franja de abajo se la llevaban los puntos.
@@ -464,6 +517,12 @@ mod tests {
                 let apart = r.right() <= zone.x || r.x >= zone.right() || r.bottom() <= zone.y;
                 assert!(apart, "{r:?} pisa la zona de los puntos {zone:?} (letras: {lyrics})");
             }
+        }
+        let body = Rect::new(0.0, 0.0, 420.0, 140.0);
+        let (v, zone) = (video_layout(body), dots_hover_zone(body, PageKind::ALL.len()));
+        for r in [v.open_btn, v.lyrics_btn, v.prev, v.back, v.play, v.forward, v.next, v.volume_btn] {
+            let apart = r.right() <= zone.x || r.x >= zone.right() || r.bottom() <= zone.y;
+            assert!(apart, "{r:?} pisa la zona de los puntos {zone:?} (vídeo)");
         }
     }
 

@@ -79,7 +79,7 @@ impl PageKind {
     #[allow(dead_code)] // sin uso desde que el Shelf sustituyó al último marcador; lo usará la ventana de ajustes
     pub fn title(self) -> &'static str {
         match self {
-            PageKind::Music => notchi_core::t!("Música", "Music"),
+            PageKind::Music => notchi_core::t!("Música y vídeo", "Music & video"),
             PageKind::Pomodoro => notchi_core::t!("Pomodoro", "Pomodoro"),
             PageKind::Water => notchi_core::t!("Agua", "Water"),
             PageKind::Shelf => notchi_core::t!("Estante", "Shelf"),
@@ -208,7 +208,15 @@ mod tests {
         let t: Vec<&str> = PageKind::ALL.iter().map(|p| p.title()).collect();
         assert_eq!(
             t,
-            vec!["Música", "Pomodoro", "Agua", "Estante", "Tareas", "Dispositivos", "Portapapeles"]
+            vec![
+                "Música y vídeo",
+                "Pomodoro",
+                "Agua",
+                "Estante",
+                "Tareas",
+                "Dispositivos",
+                "Portapapeles"
+            ]
         );
     }
 
@@ -216,7 +224,7 @@ mod tests {
     fn page_titles_in_english() {
         let _en = notchi_core::i18n::scoped(notchi_core::i18n::Lang::En);
         let t: Vec<&str> = PageKind::ALL.iter().map(|p| p.title()).collect();
-        assert_eq!(t, ["Music", "Pomodoro", "Water", "Shelf", "Tasks", "Devices", "Clipboard"]);
+        assert_eq!(t, ["Music & video", "Pomodoro", "Water", "Shelf", "Tasks", "Devices", "Clipboard"]);
     }
 
     #[test]

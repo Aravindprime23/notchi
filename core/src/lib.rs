@@ -27,6 +27,7 @@ pub mod nowplaying;
 pub mod planner_layout;
 pub mod pomodoro;
 pub mod recur;
+pub mod rusty_skin;
 pub mod settings;
 pub mod settings_layout;
 pub mod settings_theme;

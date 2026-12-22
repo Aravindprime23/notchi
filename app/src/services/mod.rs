@@ -31,6 +31,9 @@ use notchi_core::settings::ServiceNeeds;
 #[derive(Default)]
 pub struct Services {
     media: Option<media::MediaService>,
+    /// Una prueba enseña una sesión simulada (D90): el servicio de verdad se
+    /// queda parado, para que ni la tape ni reciba sus órdenes.
+    simulated_media: bool,
     audio: Option<audio::AudioService>,
     lyrics: Option<lyrics::LyricsService>,
     /// Se guarda para que, al soltarlo, quite el gancho de teclado y pare su hilo.
@@ -121,7 +124,7 @@ impl Services {
                 _ => {}
             }
         }
-        toggle(&mut self.media, needs.media, "media", || {
+        toggle(&mut self.media, needs.media && !self.simulated_media, "media", || {
             try_start("media", "now playing disabled", media::MediaService::start(sink.clone()))
         });
         toggle(&mut self.audio, needs.audio, "audio", || {
@@ -179,6 +182,13 @@ impl Services {
         if let Some(b) = &self.bluetooth {
             b.refresh_devices();
         }
+    }
+
+    /// Para el servicio de medios hasta que se cierre la app: lo que suena lo
+    /// dicen los eventos de prueba.
+    pub fn simulate_media(&mut self) {
+        self.simulated_media = true;
+        self.media = None;
     }
 
     /// Una orden al reproductor activo.

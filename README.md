@@ -19,10 +19,10 @@ To open Settings: click the gear on the open notch, open Notchi again from Rusty
 ## What it does
 
 **The closed notch**
-The time, a battery ring and, while music plays, a little equalizer. If you leave the PC for a while, **Bolitas** appears: two eyes that blink, look around and fall asleep, and say hello when you come back.
+The time, a battery ring and, while music plays, a little equalizer. A video shows its thumbnail instead of the battery. If you leave the PC for a while, **Bolitas** appears: two eyes that blink, look around and fall asleep, and say hello when you come back.
 
-**Music and lyrics**
-Works with Spotify, the Media Player, YouTube in your browser and any player that shows up in Windows' media controls. Cover, title, artist, a progress bar you can click, previous / pause / next and volume. Open **Lyrics** to see the words of the song in time with the music; click a line to jump there.
+**Music and video**
+Works with Spotify, the Media Player, YouTube in your browser and any player that shows up in Windows' media controls. Cover, title, artist, a progress bar you can click, previous / pause / next and volume. With a video you also get its whole thumbnail, 10 seconds back and forward, and a button that brings its window to the front. Open **Lyrics** to see the words of the song in time with the music; click a line to jump there.
 
 **Pomodoro**
 Focus and break periods with a ring and a countdown. When a period ends, you hear a sound and the notch opens for a moment.
@@ -61,13 +61,13 @@ Everything changes at once, and the window follows your light or dark theme.
 - Notch size, from 80 % to 160 %.
 
 **Appearance**
-- Style: Classic, Smoked, Frosted, Liquid or Light. Frosted and Liquid are see-through glass; you can set their blur, transparency, edge lens, edge highlight, edge rainbow, colour and shadow.
+- Style: Rusty Files, Classic, Smoked, Frosted, Liquid or Light. "Rusty Files" follows its backdrop, its light or dark theme and its accent colour. Frosted and Liquid are see-through glass; you can set their blur, transparency, edge lens, edge highlight, edge rainbow, colour and shadow.
 - Minimal: the closed notch shrinks to a thin line.
 - Full date next to the time, the date format and the time format (or like Windows).
 - Hide the notch in screenshots and screen sharing, and in full screen.
 
 **Pages**
-- Turn each page on or off (Music, Pomodoro, Water, Shelf, Tasks, Devices, Clipboard) and change their order. At least one stays on.
+- Turn each page on or off (Music & video, Pomodoro, Water, Shelf, Tasks, Devices, Clipboard) and change their order. At least one stays on.
 - Clipboard: keep the history after closing Notchi, or clear it.
 
 **Notices and HUD**
@@ -81,9 +81,10 @@ Everything changes at once, and the window follows your light or dark theme.
 **Mascot**
 - Show Bolitas when you are away, and after how long. It never appears while music plays, in full screen or in minimal mode.
 
-**Music**
+**Music & video**
 - Synced lyrics on the Music page.
 - Equalizer on the closed notch.
+- Video thumbnail on the closed notch.
 
 **Pomodoro**
 - A preset, or your own lengths for focus, breaks and long breaks, and how often the long break comes.
@@ -128,10 +129,10 @@ Para abrir Configuración: el engranaje del notch abierto, abrir Notchi otra vez
 ## Qué hace
 
 **El notch cerrado**
-La hora, un anillo con la batería y, si suena música, un pequeño ecualizador. Si deja el PC un rato sale **Bolitas**: dos ojos que parpadean, miran alrededor, se duermen y saludan al volver.
+La hora, un anillo con la batería y, si suena música, un pequeño ecualizador. Con un vídeo, su miniatura en vez de la batería. Si deja el PC un rato sale **Bolitas**: dos ojos que parpadean, miran alrededor, se duermen y saludan al volver.
 
-**Música y letras**
-Funciona con Spotify, el Reproductor multimedia, YouTube en el navegador y cualquier reproductor que salga en los controles multimedia de Windows. Carátula, título, artista, barra de progreso que se puede pulsar, anterior / pausa / siguiente y volumen. Abra **Letras** para ver la letra al ritmo de la canción; un clic en una línea salta allí.
+**Música y vídeo**
+Funciona con Spotify, el Reproductor multimedia, YouTube en el navegador y cualquier reproductor que salga en los controles multimedia de Windows. Carátula, título, artista, barra de progreso que se puede pulsar, anterior / pausa / siguiente y volumen. Con un vídeo salen además la miniatura entera, 10 segundos atrás y adelante, y un botón que trae su ventana al frente. Abra **Letras** para ver la letra al ritmo de la canción; un clic en una línea salta allí.
 
 **Pomodoro**
 Ratos de concentración y de descanso con un anillo y una cuenta atrás. Al acabar cada uno suena un aviso y el notch se abre un momento.
@@ -170,13 +171,13 @@ Todo se aplica al momento, y la ventana sigue su tema claro u oscuro.
 - Tamaño del notch, del 80 % al 160 %.
 
 **Apariencia**
-- Estilo: Clásico, Ahumado, Esmerilado, Líquido o Claro. El Esmerilado y el Líquido son cristal; se ajustan su desenfoque, transparencia, lupa del borde, brillo del borde, arcoíris del borde, color y sombra.
+- Estilo: Rusty Files, Clásico, Ahumado, Esmerilado, Líquido o Claro. "Rusty Files" sigue su fondo, su tema claro u oscuro y su color de énfasis. El Esmerilado y el Líquido son cristal; se ajustan su desenfoque, transparencia, lupa del borde, brillo del borde, arcoíris del borde, color y sombra.
 - Minimalista: el notch cerrado se queda en una raya.
 - Fecha completa junto a la hora, el formato de fecha y el de hora (o como Windows).
 - Ocultar el notch en capturas y al compartir pantalla, y en pantalla completa.
 
 **Páginas**
-- Encender o apagar cada página (Música, Pomodoro, Agua, Estante, Tareas, Dispositivos, Portapapeles) y cambiar su orden. Siempre queda al menos una.
+- Encender o apagar cada página (Música y vídeo, Pomodoro, Agua, Estante, Tareas, Dispositivos, Portapapeles) y cambiar su orden. Siempre queda al menos una.
 - Portapapeles: guardar el historial al cerrar Notchi, o borrarlo.
 
 **Avisos y HUD**
@@ -190,9 +191,10 @@ Todo se aplica al momento, y la ventana sigue su tema claro u oscuro.
 **Mascota**
 - Que salga Bolitas cuando no usa el PC, y al cabo de cuánto. Nunca sale con música sonando, en pantalla completa ni en minimalista.
 
-**Música**
+**Música y vídeo**
 - Letras sincronizadas en la página Música.
 - Ecualizador en el notch cerrado.
+- Miniatura del vídeo en el notch cerrado.
 
 **Pomodoro**
 - Un preajuste, o sus propias duraciones de concentración, descanso y descanso largo, y cada cuánto llega el largo.

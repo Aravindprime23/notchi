@@ -13,8 +13,17 @@ pub struct Timeline {
     /// Monotonic clock (seconds) when `position_s` was valid.
     pub sampled_at: f64,
     pub playing: bool,
-    /// Playback rate (1.0 normal).
+    /// Playback rate (1.0 normal, 0.0 playing but stalled).
     pub rate: f64,
+}
+
+/// `rate`, or 1.0 when it makes no sense. 0.0 stands: a stalled video.
+pub fn usable_rate(rate: f64) -> f64 {
+    if rate.is_finite() && rate >= 0.0 {
+        rate
+    } else {
+        1.0
+    }
 }
 
 impl Timeline {
@@ -32,7 +41,7 @@ impl Timeline {
     pub fn position_at(&self, now: f64) -> f64 {
         let mut p = self.position_s;
         if self.playing {
-            let rate = if self.rate > 0.0 { self.rate } else { 1.0 };
+            let rate = usable_rate(self.rate);
             p += (now - self.sampled_at).max(0.0) * rate;
         }
         if self.duration_s > 0.0 {
@@ -127,7 +136,7 @@ impl PendingSeek {
         }
         let mut expected = self.target_s;
         if report.playing {
-            let rate = if report.rate > 0.0 { report.rate } else { 1.0 };
+            let rate = usable_rate(report.rate);
             expected += (now - self.at).max(0.0) * rate;
         }
         if report.duration_s > 0.0 {
@@ -174,7 +183,7 @@ impl LyricClock {
             self.t = pos;
             return self.t;
         }
-        let rate = if rate.is_finite() && rate > 0.0 { rate } else { 1.0 };
+        let rate = usable_rate(rate);
         let predicted = self.t + dt * rate;
         let err = pos - predicted;
         if err.abs() > Self::JUMP_S {
@@ -190,6 +199,19 @@ impl LyricClock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stalled_video_does_not_advance() {
+        // Un navegador cargando dice "reproduciendo" a velocidad 0: +10 tiene
+        // que salir de donde está parado, no de donde estaría.
+        let t = Timeline {
+            rate: 0.0,
+            ..Timeline::new(401.6, 2081.0, 100.0, true)
+        };
+        assert_eq!(t.position_at(3700.0), 401.6);
+        let odd = Timeline { rate: f64::NAN, ..t };
+        assert_eq!(odd.position_at(110.0), 411.6);
+    }
 
     #[test]
     fn extrapolates_while_playing() {

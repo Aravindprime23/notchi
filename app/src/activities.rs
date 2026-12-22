@@ -366,17 +366,28 @@ pub fn draw_autostart_peek(ui: &mut Ui, st: &mut AppState, body: Rect) {
 
 /// El notch cerrado (sección 5.6): anillo de batería a x=20, hora en
 /// negrita centrada en x=75 y, a la derecha (x=131), el ecualizador mientras
-/// hay una sesión de música. En modo minimal (6 dp) no cabe nada.
+/// hay una sesión de música. Con un vídeo, su miniatura va en el sitio de la
+/// batería (D158). En modo minimal (6 dp) no cabe nada.
 pub fn draw_closed(ui: &mut Ui, st: &AppState, body: Rect) {
     if body.h < 16.0 {
         return;
     }
     let cy = body.center().y;
-    draw_battery_ring(ui, &st.power, Point::new(body.x + 20.0, cy));
+    match closed_video(st) {
+        Some(m) => {
+            let r = Rect::new(body.x + 10.0, cy - CLOSED_THUMB.1 / 2.0, CLOSED_THUMB.0, CLOSED_THUMB.1);
+            match &m.art {
+                Some(img) => ui.c.image(img, r, 5.0),
+                None => ui.c.fill_rrect(r, 5.0, palette::SURFACE),
+            }
+        }
+        None => draw_battery_ring(ui, &st.power, Point::new(body.x + 20.0, cy)),
+    }
     // La hora (o la fecha y la hora, D126) entre la pila y el ecualizador.
     let text = closed_label(st);
-    let box_w = (body.w - 2.0 * CLOSED_SIDE).max(0.0);
-    ui.c.text(&text, Rect::new(body.x + CLOSED_SIDE, body.y, box_w, body.h), &closed_style());
+    let side = closed_side(st);
+    let box_w = (body.w - 2.0 * side).max(0.0);
+    ui.c.text(&text, Rect::new(body.x + side, body.y, box_w, body.h), &closed_style());
     if let Some(m) = st.media.as_ref().filter(|_| st.settings.equalizer) {
         draw_equalizer(ui, Point::new(body.right() - 19.0, cy), m.is_playing(), st.now);
     }
@@ -384,8 +395,29 @@ pub fn draw_closed(ui: &mut Ui, st: &AppState, body: Rect) {
 
 /// Lo que ocupan a cada lado del notch cerrado la pila y el ecualizador.
 pub const CLOSED_SIDE: f32 = 30.0;
+/// Lo mismo con la miniatura de un vídeo, y lo que mide ella.
+pub const CLOSED_VIDEO_SIDE: f32 = 52.0;
+const CLOSED_THUMB: (f32, f32) = (35.5, 20.0);
 /// El ancho de siempre del notch cerrado.
 pub const CLOSED_W: f32 = 150.0;
+
+/// El vídeo cuya miniatura enseña el notch cerrado, si su ajuste la deja
+/// (D161). Entre un vídeo y el siguiente se
+/// guarda el sitio, para que el notch no encoja y crezca.
+fn closed_video(st: &AppState) -> Option<&crate::state::MediaSession> {
+    st.media
+        .as_ref()
+        .filter(|m| st.settings.video_thumb && m.is_video() && (m.art.is_some() || m.video_pending))
+}
+
+/// Lo que se reserva a cada lado del texto del notch cerrado.
+pub fn closed_side(st: &AppState) -> f32 {
+    if closed_video(st).is_some() {
+        CLOSED_VIDEO_SIDE
+    } else {
+        CLOSED_SIDE
+    }
+}
 
 /// El texto del notch cerrado: la hora o, con `clock_date`, la fecha y la hora.
 pub fn closed_label(st: &AppState) -> String {
@@ -401,10 +433,10 @@ pub fn closed_style() -> TextStyle {
     TextStyle::headline().color(palette::TEXT).center().tabular()
 }
 
-/// El ancho del notch cerrado para un texto de `text_w` dp: el de siempre o
-/// lo que haga falta para que quepa con su aire (D126).
-pub fn closed_width(text_w: f32) -> f32 {
-    let w = text_w.ceil() + 2.0 * CLOSED_SIDE + 16.0;
+/// El ancho del notch cerrado para un texto de `text_w` dp con `side` a cada
+/// lado: el de siempre o lo que haga falta para que quepa con su aire (D126).
+pub fn closed_width(text_w: f32, side: f32) -> f32 {
+    let w = text_w.ceil() + 2.0 * side + 16.0;
     if w.is_finite() {
         w.max(CLOSED_W)
     } else {
@@ -425,10 +457,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_closed_notch_makes_room_for_the_thumbnail() {
+        assert_eq!(closed_width(38.0, CLOSED_VIDEO_SIDE), 158.0);
+        let mut st = AppState::new(Default::default(), Default::default());
+        assert_eq!(closed_side(&st), CLOSED_SIDE);
+        let play = |json: &str, st: &mut AppState| match crate::sim::parse(json) {
+            Some(crate::events::AppEvent::Media(m)) => st.media = m,
+            other => panic!("{other:?}"),
+        };
+        play(r#"{"media":{"title":"Un vídeo","duration":100,"art":"wide"}}"#, &mut st);
+        assert_eq!(closed_side(&st), CLOSED_VIDEO_SIDE);
+        st.settings.equalizer = false;
+        assert_eq!(closed_side(&st), CLOSED_VIDEO_SIDE, "no depende del ecualizador");
+        st.settings.video_thumb = false;
+        assert_eq!(closed_side(&st), CLOSED_SIDE, "apagada, la pila");
+        st.settings.video_thumb = true;
+        play(r#"{"media":{"title":"Un vídeo","video":true}}"#, &mut st);
+        assert_eq!(closed_side(&st), CLOSED_SIDE, "sin miniatura, la pila");
+        play(r#"{"media":{"title":"Canción","art":"square"}}"#, &mut st);
+        assert_eq!(closed_side(&st), CLOSED_SIDE, "una canción, como siempre");
+    }
+
+    #[test]
     fn the_closed_notch_widens_only_for_a_long_text() {
-        assert_eq!(closed_width(38.0), CLOSED_W, "la hora cabe en lo de siempre");
-        assert_eq!(closed_width(180.0), 180.0 + 2.0 * CLOSED_SIDE + 16.0);
-        assert_eq!(closed_width(f32::NAN), CLOSED_W);
+        assert_eq!(closed_width(38.0, CLOSED_SIDE), CLOSED_W, "la hora cabe en lo de siempre");
+        assert_eq!(closed_width(180.0, CLOSED_SIDE), 180.0 + 2.0 * CLOSED_SIDE + 16.0);
+        assert_eq!(closed_width(f32::NAN, CLOSED_SIDE), CLOSED_W);
     }
 
     #[test]

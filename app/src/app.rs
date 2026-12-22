@@ -499,6 +499,9 @@ pub struct App {
     /// El último cristal dibujado era claro: tinta oscura, también mientras
     /// está congelado (D133).
     glass_dark_ink: bool,
+    /// La skin de Rusty Files que se sigue (D157); None sin ella: suelto, con
+    /// el interruptor apagado o en simulación.
+    skin: Option<notchi_core::rusty_skin::Skin>,
     /// Vigila la pantalla completa y el primer plano (D93, D94); None si
     /// `hide_fullscreen` está apagado o no arrancó.
     fullscreen_watch: Option<services::fullscreen::FullscreenWatcher>,
@@ -635,6 +638,7 @@ impl App {
             settings_win: None,
             glass_preview: None,
             glass_dark_ink: false,
+            skin: None,
             fullscreen_watch: None,
             pomodoro_pending: false,
             fullscreen_rechecks: 0,
@@ -660,6 +664,7 @@ impl App {
 
     fn start(&mut self) {
         self.layout_surface();
+        self.refresh_skin();
         self.st.power = services::power::query();
         // El primer valor se guarda sin avisar (D89).
         self.charger.update(self.st.power.has_battery, self.st.power.ac_online);
@@ -1077,8 +1082,7 @@ impl App {
                 self.input.mouse = Some(p);
                 let hit = self.hit_at(p).map(|h| h.id);
                 if let (Some(pid), Some(h)) = (self.input.pressed_id, hit) {
-                    // La segunda pulsación de un doble clic no vuelve a hacer clic.
-                    if pid == h && !self.dbl_press {
+                    if pid == h && press_clicks(self.dbl_press, h) {
                         self.input.clicked = Some((h, MouseButton::Left));
                     }
                 }
@@ -1247,6 +1251,7 @@ impl App {
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED | WM_SETTINGCHANGE => {
                 self.refresh_monitor();
+                self.refresh_skin();
                 Some(LRESULT(0))
             }
             WM_CLOSE => {
@@ -1331,6 +1336,9 @@ impl App {
                 match std::str::from_utf8(bytes).ok().and_then(sim::parse) {
                     Some(ev) => {
                         pinfo!("sim: {}", sim::kind(&ev));
+                        if let (AppEvent::Media(_), Some(s)) = (&ev, self.services.as_mut()) {
+                            s.simulate_media();
+                        }
                         self.on_event(ev);
                         self.request_frame();
                     }
@@ -1394,6 +1402,7 @@ impl App {
             }
             WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
                 self.refresh_monitor();
+                self.refresh_skin();
                 None
             }
             WM_TIMECHANGE => {
@@ -1768,7 +1777,7 @@ impl App {
             return;
         };
         let duration = m.timeline.has_duration().then_some(m.timeline.duration_s);
-        if !notchi_core::lyrics_lookup::worth_lookup(&m.title, &m.artist, duration) {
+        if m.untitled || !notchi_core::lyrics_lookup::worth_lookup(&m.title, &m.artist, duration) {
             self.st.lyrics.track_key = m.track_key.clone();
             self.st.lyrics.status = LyricsStatus::NotFound;
             return;
@@ -1829,6 +1838,8 @@ impl App {
         if !self.expanded {
             self.expanded = true;
         }
+        // Rusty Files pudo cambiar de tema o de énfasis con el notch cerrado (D157).
+        self.refresh_skin();
         // Abierto por el puntero que vuelve, por un clic o desde la bandeja: el
         // autómata tiene que saberlo, o la próxima salida no lo cerraría.
         self.hover.open_now();
@@ -2284,8 +2295,9 @@ impl App {
         // Esmerilado o el Líquido, el notch a la vista y la GPU de verdad
         // dibujando (ni software ni WARP); el cristal se dibuja antes de
         // empezar el frame. Sin él, el ahumado. Se dibuja con los ajustes del
-        // cristal, o con los que se arrastran en Ajustes (D133).
-        let style = self.st.settings.style;
+        // cristal, o con los que se arrastran en Ajustes (D133). Con la skin
+        // de Rusty Files, su estilo y su cristal (D157).
+        let style = self.style();
         let tuning = notchi_core::glass::tuning_for(style);
         let prefs = self.glass_prefs();
         let glass_live = self.glass_live();
@@ -2851,7 +2863,7 @@ impl App {
     /// la vista (D113).
     fn glass_wanted(&self) -> bool {
         let s = &self.st.settings;
-        notchi_core::glass::glass_wanted(s.style, !self.fullscreen && !self.locked, s.hide_in_capture)
+        notchi_core::glass::glass_wanted(self.style(), !self.fullscreen && !self.locked, s.hide_in_capture)
     }
 
     /// El cristal puede dibujar de verdad: lo quiere el estilo, no se rindió
@@ -2871,10 +2883,59 @@ impl App {
     /// Los ajustes del cristal elegido, o los que se arrastran en Ajustes
     /// (vista en directo, D133). Sin cristal, los del Líquido (no se usan).
     fn glass_prefs(&self) -> GlassPrefs {
+        // Con la skin de Rusty Files, el cristal de su fondo (D157).
+        if let Some(skin) = self.skin {
+            return skin.glass;
+        }
         let style = self.st.settings.style;
         self.glass_preview
             .or_else(|| self.st.settings.glass_prefs(style).copied())
             .unwrap_or_else(|| GlassPrefs::defaults(style))
+    }
+
+    /// El estilo que se pinta: el de Rusty Files si se sigue su skin (D157);
+    /// si no, el elegido.
+    fn style(&self) -> notchi_core::settings::Style {
+        self.skin.map_or(self.st.settings.style, |s| s.style)
+    }
+
+    /// Lee otra vez la skin de Rusty Files (D157): al arrancar, al abrir el
+    /// notch, cuando Windows avisa de un cambio y al tocar el interruptor. Sin
+    /// hilo ni temporizador: un cambio en Rusty Files con el notch cerrado se
+    /// ve al abrirlo.
+    fn refresh_skin(&mut self) {
+        let on = self.st.settings.follow_rusty_skin && crate::addon::layout().is_addon() && !self.simulate;
+        let skin = on.then(crate::addon::rusty_skin);
+        if skin == self.skin {
+            return;
+        }
+        match skin {
+            Some(s) => pinfo!(
+                "skin: Rusty Files, {} {:?} with accent #{:06X}",
+                if s.dark { "dark" } else { "light" },
+                s.style,
+                s.notch_accent
+            ),
+            None => pinfo!("skin: Notchi's own"),
+        }
+        let old_style = self.style();
+        self.skin = skin;
+        self.gfx.set_accent(skin.map(|s| Color::hex(s.notch_accent)));
+        // Pasar a un cristal saca el notch de las capturas, como al elegirlo
+        // a mano (D118): si no, el cristal se vería a sí mismo.
+        if self.style() != old_style && self.style().is_glass() && !self.st.settings.hide_in_capture {
+            pinfo!("skin: glass backdrop, hiding the notch from captures");
+            self.st.settings.hide_in_capture = true;
+            window::hide_in_capture(self.hwnd, true);
+            self.st.cmd(Command::SaveSettings);
+        }
+        if !self.glass_wanted() {
+            self.glass.stop(self.hwnd, &mut self.gfx);
+        }
+        self.request_frame();
+        if let Some(w) = &mut self.settings_win {
+            w.set_skin(skin);
+        }
     }
 
     /// Notch abierto o en pantalla completa: los recordatorios esperan y lo
@@ -3018,8 +3079,9 @@ impl App {
             return;
         }
         match crate::settings_window::SettingsWindow::open(&self.monitor, self.simulate) {
-            Ok(w) => {
+            Ok(mut w) => {
                 pinfo!("settings: open");
+                w.set_skin(self.skin);
                 self.settings_win = Some(w);
             }
             Err(e) => pwarn!("settings: window not created ({e})"),
@@ -3087,6 +3149,9 @@ impl App {
         // rehacen; el resto se pinta con el nuevo en el frame siguiente (D147).
         if (old.language_chosen, old.language) != (new.language_chosen, new.language) {
             self.reapply_language();
+        }
+        if old.follow_rusty_skin != new.follow_rusty_skin {
+            self.refresh_skin();
         }
         let e = settings_effects(&old, &new, self.st.page);
         if old.devices.enabled && !new.devices.enabled {
@@ -3617,6 +3682,12 @@ impl App {
                         s.media_cmd(cmd);
                     }
                 }
+                Command::ShowMediaWindow => {
+                    if let Some(m) = &self.st.media {
+                        let title = if m.untitled { "" } else { &m.title };
+                        crate::shell::show_media_window(&m.app_id, title);
+                    }
+                }
                 Command::SetVolume(level) => {
                     let level = level.clamp(0.0, 1.0);
                     self.st.volume.level = level;
@@ -3659,7 +3730,7 @@ fn geom_for_mode(m: &Mode, st: &AppState, lifted: bool) -> Geom {
             } else if matches!(m, Mode::Closed) {
                 // Un texto largo (la fecha completa, la hora en 12 h) ensancha
                 // el cerrado (D126, D128); la mascota no.
-                Geom::new(activities::closed_width(st.closed_text_w), 30.0, 14.0)
+                Geom::new(activities::closed_width(st.closed_text_w, activities::closed_side(st)), 30.0, 14.0)
             } else {
                 Geom::new(150.0, 30.0, 14.0)
             }
@@ -3871,6 +3942,14 @@ fn accepts_drop(shelf_on: bool, planner_open: bool, dragging_out: bool, v: notch
 fn press_mods(wp: usize) -> (bool, bool) {
     use windows::Win32::System::SystemServices::{MK_CONTROL, MK_SHIFT};
     (wp & MK_CONTROL.0 as usize != 0, wp & MK_SHIFT.0 as usize != 0)
+}
+
+/// Si soltar sobre el botón `id` cuenta como clic. La segunda pulsación de un
+/// doble clic no vuelve a hacer clic, salvo en −10 y +10, que se pulsan
+/// seguidos para ir más lejos (D162).
+fn press_clicks(double: bool, id: crate::ui::WidgetId) -> bool {
+    use crate::ui::wid;
+    !double || id == wid("music.back") || id == wid("music.forward")
 }
 
 /// Si una pulsación suelta el teclado: con él tomado, todo lo que no sea un
@@ -4960,6 +5039,14 @@ mod tests {
         let e = settings_effects(&Settings::default(), &t, PageKind::Music);
         assert!(e.task_alerts_off);
         assert!(!settings_effects(&Settings::default(), &Settings::default(), PageKind::Music).task_alerts_off);
+    }
+
+    #[test]
+    fn quick_presses_on_the_skip_buttons_all_count() {
+        use crate::ui::wid;
+        assert!(press_clicks(false, wid("music.next")));
+        assert!(!press_clicks(true, wid("music.next")), "un doble clic es uno");
+        assert!(press_clicks(true, wid("music.back")) && press_clicks(true, wid("music.forward")));
     }
 
     #[test]

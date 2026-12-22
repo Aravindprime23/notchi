@@ -5,8 +5,10 @@
 //! brillo y volver de suspensión. Sin la variable, el mensaje se ignora.
 
 use crate::events::AppEvent;
-use crate::state::PowerState;
+use crate::gfx::{Image, ImageData};
+use crate::state::{MediaSession, PowerState};
 use notchi_core::devices::{Battery, DeviceId, DeviceKind, DeviceReading, Source};
+use notchi_core::timeline::Timeline;
 use serde_json::Value;
 
 /// "STAB": la etiqueta del `COPYDATASTRUCT` de una simulación.
@@ -36,6 +38,9 @@ pub fn parse(json: &str) -> Option<AppEvent> {
     if let Some(d) = v.get("device") {
         return device(d, byte).map(AppEvent::Device);
     }
+    if let Some(m) = v.get("media") {
+        return if m.is_null() { Some(AppEvent::Media(None)) } else { media(m) };
+    }
     if let Some(d) = v.get("device_gone") {
         return Some(AppEvent::DeviceGone {
             id: DeviceId(d.get("id")?.as_str()?.to_string()),
@@ -61,6 +66,47 @@ pub fn parse(json: &str) -> Option<AppEvent> {
         return Some(AppEvent::SimSettings(s.clone()));
     }
     None
+}
+
+/// `{"title","artist","app","duration","position","playing","video","art"}`;
+/// `art` es `"wide"` (miniatura de vídeo) o `"square"` (carátula).
+fn media(m: &Value) -> Option<AppEvent> {
+    let text = |k: &str| m.get(k).and_then(Value::as_str).unwrap_or_default().to_string();
+    let secs = |k: &str| m.get(k).and_then(Value::as_f64).unwrap_or(0.0).max(0.0);
+    let on = |k: &str| m.get(k).and_then(Value::as_bool).unwrap_or(false);
+    let title = m.get("title")?.as_str()?.to_string();
+    let artist = text("artist");
+    let art = match m.get("art").and_then(Value::as_str) {
+        Some("wide") => Some(test_art(110, 62)),
+        Some("square") => Some(test_art(62, 62)),
+        _ => None,
+    };
+    let timeline = Timeline::new(secs("position"), secs("duration"), crate::clock::mono(), on("playing"));
+    Some(AppEvent::Media(Some(MediaSession {
+        app_id: text("app"),
+        app_name: text("app"),
+        track_key: MediaSession::make_track_key(&title, &artist, ""),
+        title,
+        artist,
+        album: String::new(),
+        art_color: art.as_ref().map(|a| a.accent_color().for_island_accent()),
+        art,
+        can_prev: true,
+        can_next: true,
+        can_play_pause: true,
+        can_seek: timeline.has_duration(),
+        timeline,
+        reported_video: on("video"),
+        untitled: false,
+        video_pending: false,
+    })))
+}
+
+/// Una imagen de prueba: cielo azul arriba y campo verde abajo.
+fn test_art(w: u32, h: u32) -> Image {
+    let row = |y: u32| if y < h * 3 / 5 { [220, 150, 60, 255] } else { [70, 160, 50, 255] };
+    let pixels = (0..h).flat_map(|y| row(y).repeat(w as usize)).collect();
+    ImageData::new(w, h, pixels)
 }
 
 /// Nombre corto del evento para el log (`sim: {kind}`).
@@ -104,6 +150,7 @@ pub fn kind(ev: &AppEvent) -> &'static str {
         AppEvent::SimAskAutostart => "ask_autostart",
         AppEvent::SimSettings(_) => "settings",
         AppEvent::Device(_) => "device",
+        AppEvent::Media(_) => "media",
         AppEvent::DeviceGone { .. } => "device_gone",
         _ => "other",
     }
@@ -188,6 +235,39 @@ mod tests {
         let j = r#"{"device":{"id":"ctr:x","source":"vendor","name":"R","kind":"mouse","battery":150}}"#;
         assert!(parse(j).is_none());
         assert!(parse(r#"{"device":{"id":"ctr:x","source":"nope","name":"R","kind":"mouse","battery":1}}"#).is_none());
+    }
+
+    #[test]
+    fn sim_parses_media() {
+        let j = r#"{"media":{"title":"Un vídeo","artist":"Canal","app":"Edge","duration":100,"position":60,"art":"wide"}}"#;
+        match parse(j) {
+            Some(AppEvent::Media(Some(m))) => {
+                assert_eq!(
+                    (m.title.as_str(), m.artist.as_str(), m.app_name.as_str()),
+                    ("Un vídeo", "Canal", "Edge")
+                );
+                assert_eq!((m.timeline.position_s, m.timeline.duration_s), (60.0, 100.0));
+                assert!(m.is_video() && m.can_seek && m.can_next && !m.is_playing());
+                assert_eq!(m.art.map(|a| (a.width, a.height)), Some((110, 62)));
+                assert_eq!(m.track_key, MediaSession::make_track_key("Un vídeo", "Canal", ""));
+            }
+            other => panic!("{other:?}"),
+        }
+        // Un directo: sin duración no se puede saltar.
+        match parse(r#"{"media":{"title":"Directo","video":true,"playing":true}}"#) {
+            Some(AppEvent::Media(Some(m))) => {
+                assert!(m.is_video() && m.is_playing() && !m.can_seek && m.art.is_none());
+            }
+            other => panic!("{other:?}"),
+        }
+        match parse(r#"{"media":{"title":"Canción","duration":100,"art":"square"}}"#) {
+            Some(AppEvent::Media(Some(m))) => assert!(!m.is_video() && m.art.is_some()),
+            other => panic!("{other:?}"),
+        }
+        let none = parse(r#"{"media":null}"#).unwrap();
+        assert!(matches!(none, AppEvent::Media(None)));
+        assert_eq!(kind(&none), "media");
+        assert!(parse(r#"{"media":{"artist":"sin título"}}"#).is_none());
     }
 
     #[test]

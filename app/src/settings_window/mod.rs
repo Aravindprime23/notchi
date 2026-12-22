@@ -89,7 +89,7 @@ impl Section {
             Section::Notices => t!("Avisos y HUD", "Notifications and HUD"),
             Section::Devices => t!("Dispositivos", "Devices"),
             Section::Mascot => t!("Mascota", "Mascot"),
-            Section::Music => t!("Música", "Music"),
+            Section::Music => t!("Música y vídeo", "Music & video"),
             Section::Pomodoro => "Pomodoro",
             Section::Water => t!("Agua", "Water"),
             Section::Todo => t!("Tareas", "Tasks"),
@@ -113,6 +113,24 @@ impl Section {
             Section::About => Icon::Info,
         }
     }
+}
+
+/// Los colores de la ventana, con el énfasis de Rusty Files si se sigue su
+/// skin (D157). `Ctl` los quiere `'static`: cada color se guarda una vez
+/// (unos cien bytes) y se reutiliza; solo crece si el usuario va cambiando de
+/// énfasis.
+fn colors_with(dark: bool, accent: Option<u32>) -> &'static SettingsColors {
+    let base = colors(dark);
+    let Some(a) = accent else { return base };
+    type Kept = Vec<(bool, u32, &'static SettingsColors)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Vec::new());
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(&(_, _, c)) = kept.iter().find(|(d, x, _)| *d == dark && *x == a) {
+        return c;
+    }
+    let c: &'static SettingsColors = Box::leak(Box::new(notchi_core::rusty_skin::settings_colors(base, a)));
+    kept.push((dark, a, c));
+    c
 }
 
 /// Si la ventana va en oscuro: el tema de Rusty Files si fija uno (oscuro y
@@ -155,6 +173,8 @@ pub struct SettingsWindow {
     hits: Vec<Hit>,
     section: Section,
     dark: bool,
+    /// La skin de Rusty Files, si el notch la sigue (D157).
+    skin: Option<notchi_core::rusty_skin::Skin>,
     simulate: bool,
     tracking: bool,
     ctl: Ctl,
@@ -209,6 +229,7 @@ impl SettingsWindow {
             hits: Vec::new(),
             section: Section::General,
             dark: windows_dark(simulate),
+            skin: None,
             simulate,
             tracking: false,
             ctl: Ctl::default(),
@@ -246,6 +267,15 @@ impl SettingsWindow {
                 &on as *const BOOL as *const _,
                 std::mem::size_of::<BOOL>() as u32,
             );
+        }
+    }
+
+    /// La skin de Rusty Files que sigue el notch (D157): la Configuración toma
+    /// su énfasis.
+    pub fn set_skin(&mut self, skin: Option<notchi_core::rusty_skin::Skin>) {
+        if skin != self.skin {
+            self.skin = skin;
+            self.invalidate();
         }
     }
 
@@ -540,7 +570,8 @@ impl SettingsWindow {
                 right: pw,
                 bottom: ph,
             };
-            let c = colors(self.dark);
+            let accent = self.skin.filter(|s| s.dark == self.dark).map(|s| s.accent);
+            let c = colors_with(self.dark, accent);
             self.hits.clear();
             if let Ok(mut canvas) = self.gfx.begin(full) {
                 let mut ui = Ui::new(&mut canvas, &mut self.input, &mut self.hits, now);
@@ -727,7 +758,7 @@ mod tests {
                 "Notifications and HUD",
                 "Devices",
                 "Mascot",
-                "Music",
+                "Music & video",
                 "Pomodoro",
                 "Water",
                 "Tasks",

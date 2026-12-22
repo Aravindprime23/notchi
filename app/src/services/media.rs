@@ -20,7 +20,7 @@
 use crate::commands::MediaCmd;
 use crate::events::{AppEvent, EventSink};
 use crate::state::MediaSession;
-use notchi_core::nowplaying::{self, Controls as Caps, NothingGrace};
+use notchi_core::nowplaying::{self, Controls as Caps, NothingGrace, UntitledGrace};
 use notchi_core::timeline::{PendingSeek, Timeline};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -28,13 +28,16 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 use windows::core::{IUnknown, Interface, RuntimeType, HSTRING, PCWSTR};
-use windows::Foundation::{AsyncOperationCompletedHandler, AsyncStatus, EventRegistrationToken, IAsyncOperation, TypedEventHandler};
+use windows::Foundation::{
+    AsyncOperationCompletedHandler, AsyncStatus, EventRegistrationToken, IAsyncOperation, IReference, TypedEventHandler,
+};
 use windows::Media::Control::{
     CurrentSessionChangedEventArgs, GlobalSystemMediaTransportControlsSession as Session,
     GlobalSystemMediaTransportControlsSessionManager as Manager, GlobalSystemMediaTransportControlsSessionPlaybackInfo as PlaybackInfo,
     GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus, MediaPropertiesChangedEventArgs,
     PlaybackInfoChangedEventArgs, SessionsChangedEventArgs, TimelinePropertiesChangedEventArgs,
 };
+use windows::Media::MediaPlaybackType;
 use windows::Storage::Streams::{DataReader, IRandomAccessStreamReference, InputStreamOptions};
 use windows::Win32::Foundation::{E_ABORT, E_FAIL, REGDB_E_CLASSNOTREG};
 use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, IBindCtx, COINIT_MULTITHREADED};
@@ -53,6 +56,11 @@ const CONNECT_RETRY_MAX: Duration = Duration::from_secs(300);
 /// After a command, re-send the real playback state once this much later, so
 /// the UI's optimistic play/pause flip is corrected if the player ignored us.
 const RESYNC_AFTER_CMD: Duration = Duration::from_millis(1200);
+/// A new track without album art this much later has none: some players
+/// publish it a moment after the title.
+const NO_ART_AFTER: Duration = Duration::from_millis(1500);
+/// Longer than this (a week) is not a length but a live stream.
+const MAX_LENGTH_S: f64 = 7.0 * 86_400.0;
 /// While a seek waits for the player to report it, look again this often.
 const SEEK_RECHECK: Duration = Duration::from_millis(300);
 /// Retries for a media-properties read that timed out (500 ms, 1 s, 2 s).
@@ -350,6 +358,23 @@ struct Meta {
     title: String,
     artist: String,
     album: String,
+    reported_video: bool,
+    /// `title` is the app's name: the player gives none (D160).
+    untitled: bool,
+}
+
+impl Meta {
+    /// As the UI shows it: an untitled session takes its app's name.
+    fn named(&self) -> Meta {
+        if !self.title.is_empty() {
+            return self.clone();
+        }
+        Meta {
+            title: self.app_name.clone(),
+            untitled: true,
+            ..self.clone()
+        }
+    }
 }
 
 /// What the UI currently shows (the last thing we sent).
@@ -365,6 +390,41 @@ struct ArtState {
     /// Hash of the last thumbnail bytes we decoded (or failed to decode).
     hash: Option<u64>,
     reads: u8,
+    /// The player took the thumbnail away: what is shown may be the previous
+    /// track's. Dropped if it doesn't come back in [`NO_ART_AFTER`].
+    gone: bool,
+}
+
+impl ArtState {
+    /// The player has no thumbnail now. True when the wait starts.
+    fn withdrawn(&mut self) -> bool {
+        self.hash.is_some() && !std::mem::replace(&mut self.gone, self.hash.is_some())
+    }
+
+    /// The player has a thumbnail.
+    fn back(&mut self) {
+        self.gone = false;
+    }
+
+    /// The wait ran out: true when the track has no album art.
+    fn expire(&mut self) -> bool {
+        if self.gone {
+            self.gone = false;
+            self.hash = None;
+        }
+        self.hash.is_none()
+    }
+}
+
+/// What to tell the UI about a thumbnail: one that can't be decoded is none.
+fn art_event(key: &str, decoded: Result<crate::gfx::Image, String>) -> AppEvent {
+    if let Err(e) = &decoded {
+        crate::pwarn!("media: album art could not be decoded ({e})");
+    }
+    AppEvent::MediaArt {
+        track_key: key.to_string(),
+        art: decoded.ok(),
+    }
 }
 
 #[derive(Default)]
@@ -373,6 +433,8 @@ struct Props {
     artist: String,
     album: String,
     thumb: Option<IRandomAccessStreamReference>,
+    /// The app says it plays a video (D156).
+    video: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -428,6 +490,12 @@ struct Worker {
     /// The player stopped reporting a track: the shown one stays until the
     /// grace runs out (D117), when a refresh decides.
     nothing: NothingGrace,
+    /// Something plays without a title: shown with the app's name once the
+    /// grace runs out (D160). Shares `nothing_at`.
+    untitled: UntitledGrace,
+    /// When to tell the UI that the new track has no album art (it holds the
+    /// last video's layout until then).
+    no_art_at: Option<Instant>,
     nothing_at: Option<Instant>,
     last_refresh: Option<Instant>,
     resync_at: Option<Instant>,
@@ -457,6 +525,8 @@ impl Worker {
             logged_caps: None,
             timeline_logs: 0,
             refresh_at: None,
+            untitled: UntitledGrace::default(),
+            no_art_at: None,
             nothing: NothingGrace::default(),
             nothing_at: None,
             last_refresh: None,
@@ -501,7 +571,7 @@ impl Worker {
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        [self.refresh_at, self.resync_at, self.connect_at, self.nothing_at]
+        [self.refresh_at, self.resync_at, self.connect_at, self.nothing_at, self.no_art_at]
             .into_iter()
             .flatten()
             .min()
@@ -548,6 +618,15 @@ impl Worker {
             self.resync_at = None;
             self.force_timeline = true;
             self.poke();
+        }
+        if self.no_art_at.is_some_and(|t| t <= now) {
+            self.no_art_at = None;
+            if self.art.expire() {
+                self.sink.send(AppEvent::MediaArt {
+                    track_key: self.art.track_key.clone(),
+                    art: None,
+                });
+            }
         }
         if self.nothing_at.is_some_and(|t| t <= now) {
             // The grace ran out: look again; still nothing means nothing.
@@ -746,6 +825,7 @@ impl Worker {
         self.thumb = None;
         self.start_ticks = 0;
         self.props_retries = 0;
+        self.untitled.titled();
     }
 
     fn app_name(&mut self, aumid: &str) -> String {
@@ -824,12 +904,20 @@ impl Worker {
                     // volver a leer a los 1,5 s) ni nada más: el nombre solo va
                     // al log (D23).
                     let app_name = self.app_name(&app_id);
+                    // A re-read that lost the type doesn't turn a video back
+                    // into a song.
+                    let was_video = self
+                        .meta
+                        .as_ref()
+                        .is_some_and(|m| m.reported_video && !p.title.is_empty() && m.title == p.title && m.artist == p.artist);
                     self.meta = Some(Meta {
                         app_id,
                         app_name,
                         title: p.title,
                         artist: p.artist,
                         album: p.album,
+                        reported_video: p.video || was_video,
+                        untitled: false,
                     });
                     self.thumb = p.thumb;
                     self.props_retries = 0;
@@ -859,7 +947,8 @@ impl Worker {
             PlaybackStatus::Changing => self.shown.as_ref().is_some_and(|s| s.timeline.playing),
             _ => false,
         };
-        let rate = opt(info.PlaybackRate()).ok().flatten().and_then(|r| r.Value().ok()).unwrap_or(1.0);
+        let reported = opt(info.PlaybackRate()).ok().flatten().and_then(|r| r.Value().ok());
+        let rate = nowplaying::playback_rate(reported, &self.sessions[i].aumid);
         let tl = session.GetTimelineProperties()?;
         let start = tl.StartTime()?.Duration;
         let end = tl.EndTime()?.Duration;
@@ -869,7 +958,10 @@ impl Worker {
         let mut timeline = make_timeline(start, end, pos, updated, playing, rate, crate::clock::filetime_now(), now);
         // Before the controls are worked out: a blank length would also turn
         // seeking off and replace the whole card.
-        let same_track = self.shown.as_ref().filter(|s| self.meta.as_ref() == Some(&s.meta));
+        let same_track = self
+            .shown
+            .as_ref()
+            .filter(|s| self.meta.as_ref().is_some_and(|m| m.named() == s.meta));
         if let Some(filled) = same_track
             .map(|s| timeline.or_length_of(&s.timeline, now))
             .filter(|f| *f != timeline)
@@ -923,11 +1015,29 @@ impl Worker {
     }
 
     fn publish(&mut self, caps: Caps, timeline: Timeline, fresh_props: bool, explicit_props: bool, force: bool) {
-        let Some(meta) = self.meta.clone() else { return };
-        if meta.title.is_empty() {
-            // Skipping a track, most players report an empty title first.
-            self.show_nothing_soon();
-            return;
+        let Some(raw) = self.meta.as_ref() else { return };
+        let meta = raw.named();
+        if meta.untitled {
+            // Skipping a track, most players report an empty title first; what
+            // keeps playing without one is shown with the app's name.
+            let now = crate::clock::mono();
+            let shown = self.shown.as_ref().is_some_and(|s| s.meta.untitled && s.meta.app_id == meta.app_id);
+            if !self.untitled.untitled(now, timeline.playing, shown) {
+                if self.shown.as_ref().is_some_and(|s| s.meta.app_id != meta.app_id) {
+                    // The buttons already go to this app: the card can't be
+                    // another one's.
+                    self.show_nothing();
+                } else {
+                    self.show_nothing_soon();
+                }
+                if let Some(at) = self.untitled.deadline() {
+                    let at = Instant::now() + Duration::from_secs_f64((at - now).max(0.0));
+                    self.nothing_at = Some(self.nothing_at.map_or(at, |t| t.min(at)));
+                }
+                return;
+            }
+        } else {
+            self.untitled.titled();
         }
         self.nothing.something();
         self.nothing_at = None;
@@ -937,6 +1047,7 @@ impl Worker {
                 track_key: key.clone(),
                 ..Default::default()
             };
+            self.no_art_at = Some(Instant::now() + NO_ART_AFTER);
         }
         match self.shown.as_mut() {
             Some(s) if s.meta == meta && s.caps == caps => {
@@ -984,7 +1095,7 @@ impl Worker {
                     crate::pinfo!(
                         "media: {} plays \"{}\" by \"{}\" ({:.0} s)",
                         meta.app_name,
-                        meta.title,
+                        if meta.untitled { "(no title)" } else { meta.title.as_str() },
                         meta.artist,
                         timeline.duration_s
                     );
@@ -1002,13 +1113,17 @@ impl Worker {
                     can_next: caps.next,
                     can_play_pause: caps.play_pause,
                     can_seek: caps.seek,
+                    reported_video: meta.reported_video,
+                    untitled: meta.untitled,
+                    video_pending: false,
                     track_key: key.clone(),
                 })));
                 self.shown = Some(Shown { meta, caps, timeline });
                 self.timeline_logs = 0;
             }
         }
-        if fresh_props {
+        // An untitled session is shown some time after its properties were read.
+        if fresh_props || self.art.reads == 0 {
             self.update_art(&key, explicit_props);
         }
     }
@@ -1034,6 +1149,7 @@ impl Worker {
             self.sink.send(AppEvent::Media(None));
         }
         self.art = ArtState::default();
+        self.no_art_at = None;
         self.pending_seek = None;
     }
 
@@ -1041,11 +1157,19 @@ impl Worker {
     /// when the bytes differ) when the player announces new properties for the
     /// same track, since some players publish a stale thumbnail first.
     fn update_art(&mut self, key: &str, explicit_props: bool) {
-        let Some(thumb) = self.thumb.clone() else { return };
-        if self.art.reads >= ART_READS_PER_TRACK || (self.art.hash.is_some() && !explicit_props) {
+        let Some(thumb) = self.thumb.clone() else {
+            if explicit_props && self.art.withdrawn() {
+                self.no_art_at = Some(Instant::now() + NO_ART_AFTER);
+            }
+            return;
+        };
+        self.art.back();
+        // Untitled items share one key: the limit would leave the first one's art.
+        let untitled = self.shown.as_ref().is_some_and(|s| s.meta.untitled);
+        if (self.art.reads >= ART_READS_PER_TRACK && !untitled) || (self.art.hash.is_some() && !explicit_props) {
             return;
         }
-        self.art.reads += 1;
+        self.art.reads = self.art.reads.saturating_add(1);
         let bytes = match read_stream_bytes(&thumb) {
             Ok(b) if !b.is_empty() => b,
             Ok(_) => return,
@@ -1061,13 +1185,8 @@ impl Worker {
             return;
         }
         self.art.hash = Some(hash);
-        match crate::services::imaging::decode_bytes(&bytes, ART_PX.load(Ordering::Relaxed)) {
-            Ok(img) => self.sink.send(AppEvent::MediaArt {
-                track_key: key.to_string(),
-                art: Some(img),
-            }),
-            Err(e) => crate::pwarn!("media: album art could not be decoded ({e})"),
-        }
+        let decoded = crate::services::imaging::decode_art(&bytes, ART_PX.load(Ordering::Relaxed));
+        self.sink.send(art_event(key, decoded));
     }
 
     // -------------------------------------------------------------- commands
@@ -1147,6 +1266,10 @@ fn read_props(session: &Session) -> Result<Props, OpErr> {
         Err(OpErr::Os(e)) if is_null(&e) => return Ok(Props::default()),
         Err(e) => return Err(e),
     };
+    // Either report counts; a missing or failed one is a "no".
+    let is_video =
+        |t: windows::core::Result<IReference<MediaPlaybackType>>| t.and_then(|t| t.Value()).is_ok_and(|t| t == MediaPlaybackType::Video);
+    let video = is_video(p.PlaybackType()) || is_video(session.GetPlaybackInfo().and_then(|i| i.PlaybackType()));
     let mut artist = clean(p.Artist());
     if artist.is_empty() {
         artist = clean(p.AlbumArtist());
@@ -1156,6 +1279,7 @@ fn read_props(session: &Session) -> Result<Props, OpErr> {
         artist,
         album: clean(p.AlbumTitle()),
         thumb: opt(p.Thumbnail()).ok().flatten(),
+        video,
     })
 }
 
@@ -1263,11 +1387,9 @@ fn make_timeline(
     now_ft: i64,
     now_mono: f64,
 ) -> Timeline {
-    let duration_s = if end > start {
-        end.saturating_sub(start) as f64 / TICKS_PER_S
-    } else {
-        0.0
-    };
+    let length_s = end.saturating_sub(start) as f64 / TICKS_PER_S;
+    // A live stream may report "forever": no known length.
+    let duration_s = if end > start && length_s <= MAX_LENGTH_S { length_s } else { 0.0 };
     let mut position_s = position.saturating_sub(start).max(0) as f64 / TICKS_PER_S;
     if duration_s > 0.0 {
         position_s = position_s.min(duration_s);
@@ -1282,7 +1404,7 @@ fn make_timeline(
     } else {
         0.0
     };
-    let rate = if rate.is_finite() && rate > 0.0 { rate } else { 1.0 };
+    let rate = notchi_core::timeline::usable_rate(rate);
     Timeline {
         position_s,
         duration_s,
@@ -1494,6 +1616,48 @@ mod tests {
     }
 
     #[test]
+    fn a_withdrawn_thumbnail_is_dropped_only_if_it_stays_away() {
+        let mut art = ArtState::default();
+        assert!(art.expire(), "una pista que nunca trajo carátula");
+        art.hash = Some(7);
+        assert!(!art.expire(), "la tiene");
+        // El reproductor la quita: la que se veía era de la pista anterior.
+        assert!(art.withdrawn());
+        assert!(!art.withdrawn(), "el plazo se arma una vez");
+        art.back();
+        assert!(!art.expire(), "volvió a tiempo");
+        art.withdrawn();
+        assert!(art.expire());
+        assert_eq!(art.hash, None, "si vuelve más tarde, se enseña otra vez");
+    }
+
+    #[test]
+    fn a_thumbnail_that_fails_to_decode_says_there_is_none() {
+        let AppEvent::MediaArt { track_key, art } = art_event("k", crate::services::imaging::decode_art(b"nada", 64)) else {
+            panic!("otro evento");
+        };
+        assert_eq!(track_key, "k");
+        assert!(art.is_none());
+    }
+
+    #[test]
+    fn an_untitled_session_takes_the_app_name() {
+        let raw = Meta {
+            app_id: "MSEdge".into(),
+            app_name: "Edge".into(),
+            ..Default::default()
+        };
+        let named = raw.named();
+        assert_eq!((named.title.as_str(), named.untitled), ("Edge", true));
+        assert_eq!(named.named(), named, "ya con nombre, no cambia");
+        let song = Meta {
+            title: "Edge".into(),
+            ..raw
+        };
+        assert_ne!(song.named(), named, "una canción que se llame igual no es lo mismo");
+    }
+
+    #[test]
     fn timeline_clamps_bad_ages_and_offsets() {
         let now_ft = 133_000_000_000_000_000;
         // Snapshot from the future: not extrapolated.
@@ -1508,6 +1672,9 @@ mod tests {
         assert!((t.position_s - 10.0).abs() < 1e-9);
         assert!((t.duration_s - 60.0).abs() < 1e-9);
         assert_eq!(t.rate, 1.0);
+        // A live stream with an absurd length (browsers): no known length.
+        let t = make_timeline(0, i64::MAX, 60 * 10_000_000, 0, true, 1.0, now_ft, 1.0);
+        assert_eq!((t.duration_s, t.position_s), (0.0, 60.0));
         // Position past the end is clamped.
         let t = make_timeline(0, 60 * 10_000_000, 90 * 10_000_000, 0, false, 1.0, now_ft, 1.0);
         assert_eq!(t.position_s, 60.0);

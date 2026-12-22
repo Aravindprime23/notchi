@@ -832,6 +832,8 @@ pub struct Gfx {
     family: Vec<u16>,
     /// How content is painted (the theme).
     look: &'static Look,
+    /// El énfasis de Rusty Files en lugar del azul de Notchi (D157), si se sigue su skin.
+    accent: Option<Color>,
     /// Por tamaño, peso, ajuste de línea e idioma (el locale de DirectWrite, D147).
     formats: HashMap<(u32, Weight, bool, notchi_core::i18n::Lang), IDWriteTextFormat>,
     /// Text layouts with the frame they were last used in.
@@ -981,6 +983,7 @@ impl Gfx {
                 system_family: family.clone(),
                 family,
                 look: &look::CLASSIC,
+                accent: None,
                 formats: HashMap::new(),
                 layouts: HashMap::new(),
                 layout_count: 0,
@@ -1022,6 +1025,20 @@ impl Gfx {
             self.dpi = dpi;
             self.layers.clear();
         }
+    }
+
+    /// Paint Notchi's blue with `accent` (D157), or as it is with `None`.
+    pub fn set_accent(&mut self, accent: Option<Color>) {
+        self.accent = accent;
+    }
+
+    /// The colour to paint for `c`: the look's, with the accent in place of the blue.
+    fn paint(&self, c: Color) -> Color {
+        accented(self.look.paint(c), self.accent)
+    }
+
+    fn paint_text(&self, c: Color) -> Color {
+        accented(self.look.paint_text(c), self.accent)
     }
 
     /// Paint with `look` from the next frame on.
@@ -1891,12 +1908,12 @@ impl<'a> Canvas<'a> {
     }
 
     fn set_brush(&self, c: Color) {
-        let c = self.g.look.paint(c);
+        let c = self.g.paint(c);
         unsafe { self.g.brush.SetColor(&d2d_color(c.mul_alpha(self.alpha))) };
     }
 
     fn set_text_brush(&self, c: Color) {
-        let c = self.g.look.paint_text(c);
+        let c = self.g.paint_text(c);
         unsafe { self.g.brush.SetColor(&d2d_color(c.mul_alpha(self.alpha))) };
     }
 
@@ -1909,9 +1926,11 @@ impl<'a> Canvas<'a> {
     /// own face).
     pub fn unthemed<R>(&mut self, f: impl FnOnce(&mut Canvas<'a>) -> R) -> R {
         let prev = self.g.look;
+        let accent = self.g.accent.take();
         self.g.look = &look::CLASSIC;
         let r = f(self);
         self.g.look = prev;
+        self.g.accent = accent;
         r
     }
 
@@ -2024,7 +2043,7 @@ impl<'a> Canvas<'a> {
     /// at `y1` (a vertical gradient, as under Stats' charts).
     pub fn fill_path_fade(&mut self, segs: &[Seg], c: Color, y0: f32, y1: f32, alpha0: f32, alpha1: f32) {
         let Ok(geo) = self.g.shape(segs, true) else { return };
-        let c = self.g.look.paint(c);
+        let c = self.g.paint(c);
         let stop = |position: f32, a: f32| D2D1_GRADIENT_STOP {
             position,
             color: d2d_color(c.with_alpha(c.a * a)),
@@ -2584,5 +2603,13 @@ mod tests {
         assert_eq!((r.left, r.top, r.right, r.bottom), (19, 0, 33, 7));
         let big = px_rect(Rect::new(-5.0, -5.0, 500.0, 500.0), 1.0, 0, 100, 10);
         assert_eq!((big.left, big.top, big.right, big.bottom), (0, 0, 100, 10));
+    }
+}
+
+/// `c` con el énfasis en lugar del azul de Notchi, si lo hay (D157).
+fn accented(c: Color, accent: Option<Color>) -> Color {
+    match accent {
+        Some(a) => notchi_core::rusty_skin::with_accent(c, a),
+        None => c,
     }
 }

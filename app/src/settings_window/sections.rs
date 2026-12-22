@@ -345,7 +345,9 @@ fn display(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings, displays
     }
 }
 
-fn appearance(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
+/// Las miniaturas de los estilos (D112). Como complemento, la primera es
+/// "Rusty Files" (D157): elegirla sigue su skin; elegir otra la deja.
+fn styles(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     let c = ctl.c();
     p.header(ui, ctl, t!("Estilo", "Style"));
     let area = p.free_card(ui, ctl, STYLE_H);
@@ -356,23 +358,83 @@ fn appearance(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         (Style::Liquid, Text::new("Líquido", "Liquid")),
         (Style::Light, Text::new("Claro", "Light")),
     ];
+    let addon = crate::addon::layout().is_addon();
+    let following = follows_rusty_skin(s);
+    let n = STYLES.len() + usize::from(addon);
     let gap = 12.0;
-    let w = ((area.w - 36.0 - gap * 4.0) / 5.0).min(110.0);
+    let w = ((area.w - 36.0 - gap * (n - 1) as f32) / n as f32).min(110.0);
     let h = (w * 0.62).round();
-    let x0 = area.x + (area.w - (w * 5.0 + gap * 4.0)) / 2.0;
-    for (i, (style, name)) in STYLES.iter().enumerate() {
-        let r = Rect::new(x0 + i as f32 * (w + gap), area.y + 18.0, w, h);
-        let chosen = s.style == *style;
-        if choice_tile(ui, ctl, wid_n("set.style", i as u64), r, chosen) {
-            s.choose_style(*style);
-        }
-        style_preview(ui, r, *style);
+    let x0 = area.x + (area.w - (w * n as f32 + gap * (n - 1) as f32)) / 2.0;
+    let tile = |i: usize| Rect::new(x0 + i as f32 * (w + gap), area.y + 18.0, w, h);
+    let name_at = |ui: &mut Ui, r: Rect, name: &str, chosen: bool| {
         let weight = if chosen { Weight::Semibold } else { Weight::Regular };
         let st = TextStyle::new(12.0).weight(weight).color(c.text).center();
         ui.c.text(name, Rect::new(r.x - 6.0, r.bottom() + 8.0, r.w + 12.0, 18.0), &st);
+    };
+    if addon {
+        let r = tile(0);
+        if choice_tile(ui, ctl, wid("set.style.rusty"), r, following) {
+            s.follow_rusty_skin = true;
+        }
+        rusty_preview(ui, r, c.on);
+        name_at(ui, r, "Rusty Files", following);
     }
-    // Los ajustes del cristal elegido (D133).
-    glass_controls::draw(ui, ctl, p, s);
+    for (i, (style, name)) in STYLES.iter().enumerate() {
+        let r = tile(i + usize::from(addon));
+        let chosen = !following && s.style == *style;
+        if choice_tile(ui, ctl, wid_n("set.style", i as u64), r, chosen) {
+            s.follow_rusty_skin = false;
+            s.choose_style(*style);
+        }
+        style_preview(ui, r, *style);
+        name_at(ui, r, name, chosen);
+    }
+    if following {
+        p.note(
+            ui,
+            ctl,
+            t!(
+                "El notch sigue el tema, el color de énfasis y el fondo de Rusty Files (cristal, acrílico o sólido). Su estilo y su cristal de aquí se guardan para cuando elija otro.",
+                "The notch follows Rusty Files' theme, accent colour and backdrop (glass, acrylic or solid). Your own style and glass here are kept for when you pick another one."
+            ),
+        );
+    }
+}
+
+/// La miniatura de "Rusty Files": el notch mitad oscuro y mitad claro, como
+/// el tema que tenga, con la carátula del color de énfasis (D157).
+fn rusty_preview(ui: &mut Ui, r: Rect, accent: Color) {
+    ui.c.clip(r);
+    ui.c.fill_rrect(r, 10.0, Color::hex(0x3A3D45));
+    ui.c.fill_rrect(Rect::new(r.x + r.w * 0.5, r.y, r.w * 0.5, r.h), 0.0, Color::hex(0xE6E8EC));
+    let notch = Rect::new(r.x + r.w * 0.16, r.y, r.w * 0.68, r.h * 0.42);
+    let rad = notch.h * 0.45;
+    ui.c.fill_rrect(notch, rad, Color::black(1.0));
+    let half = Rect::new(notch.x + notch.w * 0.5, notch.y, notch.w * 0.5, notch.h);
+    ui.c.clip(half);
+    ui.c.fill_rrect(notch, rad, Color::rgba(0.965, 0.965, 0.972, 1.0));
+    ui.c.unclip();
+    let art = Rect::new(notch.x + notch.h * 0.25, notch.y + notch.h * 0.22, notch.h * 0.56, notch.h * 0.56);
+    ui.c.fill_rrect(art, 3.0, accent);
+    let tx = art.right() + 5.0;
+    ui.c.fill_rrect(Rect::new(tx, art.y + 1.0, notch.w * 0.42, 3.0), 1.5, accent.with_alpha(0.95));
+    ui.c.fill_rrect(Rect::new(tx, art.y + 7.0, notch.w * 0.26, 3.0), 1.5, accent.with_alpha(0.6));
+    ui.c.unclip();
+}
+
+/// Si el notch sigue la skin de Rusty Files (D157): como complemento y con
+/// su miniatura elegida.
+fn follows_rusty_skin(s: &Settings) -> bool {
+    s.follow_rusty_skin && crate::addon::layout().is_addon()
+}
+
+fn appearance(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
+    styles(ui, ctl, p, s);
+    // Los ajustes del cristal elegido (D133); con la skin de Rusty Files, el
+    // cristal es el suyo y no salen.
+    if !follows_rusty_skin(s) {
+        glass_controls::draw(ui, ctl, p, s);
+    }
     let rows = p.card(ui, ctl, &[RowKind::TwoLine, RowKind::TwoLine]);
     switch_row(
         ui,
@@ -528,7 +590,7 @@ fn pages(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
     let c = ctl.c();
     for (slot, (&page, r)) in order.0.iter().zip(rows).enumerate() {
         let (key, title, icon, color) = match page {
-            0 => ("set.page.music", t!("Música", "Music"), Icon::Music, 0xFF375F),
+            0 => ("set.page.music", t!("Música y vídeo", "Music & video"), Icon::Music, 0xFF375F),
             1 => ("set.page.pomodoro", "Pomodoro", Icon::Timer, 0xFF7A59),
             2 => ("set.page.water", t!("Agua", "Water"), Icon::Drop, 0x4AB3FF),
             3 => ("set.page.shelf", t!("Estante", "Shelf"), Icon::Tray, 0xFF9F0A),
@@ -841,7 +903,10 @@ fn music(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
             "The only thing Notchi sends over the internet: the song's title, artist, album and length, to LRCLIB."
         ),
     );
-    let rows = p.card(ui, ctl, &[RowKind::Plain]);
+    // Sin la página ni el ecualizador nadie mira lo que suena: la miniatura no
+    // podría salir, y su fila tampoco (D161).
+    let thumb = s.pages.music || s.equalizer;
+    let rows = p.card(ui, ctl, &[RowKind::Plain; 2][..if thumb { 2 } else { 1 }]);
     switch_row(
         ui,
         ctl,
@@ -852,6 +917,18 @@ fn music(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
         None,
         &mut s.equalizer,
     );
+    if thumb {
+        switch_row(
+            ui,
+            ctl,
+            rows[1],
+            "set.video_thumb",
+            None,
+            t!("Miniatura del vídeo en el notch cerrado", "Video thumbnail on the closed notch"),
+            None,
+            &mut s.video_thumb,
+        );
+    }
 }
 
 fn pomodoro(ui: &mut Ui, ctl: &mut Ctl, p: &mut Panel, s: &mut Settings) {
