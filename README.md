@@ -148,4 +148,4 @@ Something else, or something broken? [Open an issue](https://github.com/NiAlCa/n
 
 ## Licence
 
-[MIT](LICENSE). The images above were drawn by the app itself with made-up data.
+[MIT](LICENSE). If you use any part of Notchi in your own project, you must keep its licence notice, which credits **NiAlCa** and **Notchi** and links here. The images above were drawn by the app itself with made-up data.

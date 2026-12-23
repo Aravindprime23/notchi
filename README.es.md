@@ -148,4 +148,4 @@ Rusty Files → Complementos → Notchi → Quitar. Sus ajustes se quedan en `%A
 
 ## Licencia
 
-[MIT](LICENSE). Las imágenes las pintó la propia app con datos inventados.
+[MIT](LICENSE). Si usas alguna parte de Notchi en tu proyecto, tienes que conservar su aviso de licencia, que nombra a **NiAlCa** y a **Notchi** y enlaza aquí. Las imágenes las pintó la propia app con datos inventados.
