@@ -1,9 +1,7 @@
 ﻿# Empaqueta Notchi como complemento de Rusty Files (D141, D150).
 #
 # Lo usa el workflow de release (.github/workflows/release.yml) en el CI
-# público, una vez por procesador, y se puede lanzar en local para probar
-# (PowerShell, desde la raíz del repositorio):
-#     powershell -NoProfile -File tools/package_addon.ps1 -Repo <usuario>/<repositorio> [-Target aarch64-pc-windows-msvc] [-NoBuild]
+# público, una vez por procesador.
 #
 # Deja en dist\:
 #   - notchi-<versión>-<x64|arm64>.zip: notchi.exe en la raíz (Rusty Files
