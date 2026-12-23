@@ -146,24 +146,6 @@ Rusty Files → Complementos → Notchi → Quitar. Sus ajustes se quedan en `%A
 
 ¿Otra cosa, o algo no funciona? [Abra una issue](https://github.com/NiAlCa/notchi/issues).
 
-## Compilarlo
-
-Hace falta Windows y [Rust](https://rustup.rs) estable con las herramientas de MSVC.
-
-```
-git clone https://github.com/NiAlCa/notchi
-cd notchi
-cargo build -p notchi --release
-target\release\notchi.exe
-```
-
-| Carpeta | Qué tiene |
-| --- | --- |
-| `core/` | La lógica, sin llamadas al sistema: muelles, tiempos, tareas, letras |
-| `app/` | La app de Windows: ventana, dibujo con Direct2D, páginas y servicios |
-
-Cada versión la compila desde su etiqueta el [CI](.github/workflows/release.yml) de este repositorio, nunca a mano.
-
 ## Licencia
 
 [MIT](LICENSE). Las imágenes las pintó la propia app con datos inventados.

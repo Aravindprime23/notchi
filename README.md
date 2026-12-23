@@ -146,24 +146,6 @@ Rusty Files → Add-ons → Notchi → Remove. Your settings stay in `%APPDATA%\
 
 Something else, or something broken? [Open an issue](https://github.com/NiAlCa/notchi/issues).
 
-## Build it yourself
-
-You need Windows and stable [Rust](https://rustup.rs) with the MSVC toolchain.
-
-```
-git clone https://github.com/NiAlCa/notchi
-cd notchi
-cargo build -p notchi --release
-target\release\notchi.exe
-```
-
-| Folder | What it has |
-| --- | --- |
-| `core/` | The logic, with no system calls: springs, timers, tasks, lyrics |
-| `app/` | The Windows app: window, Direct2D drawing, pages and services |
-
-Every release is built from its tag by this repository's own [CI](.github/workflows/release.yml), never by hand.
-
 ## Licence
 
 [MIT](LICENSE). The images above were drawn by the app itself with made-up data.
