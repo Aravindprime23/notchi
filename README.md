@@ -20,7 +20,7 @@ Your music, timers, tasks, files and batteries, one glance away at the top of th
 Closed, it is a small clock with your battery. Move the pointer onto it and it opens; turn the wheel to change page. When something happens, like plugging in the charger, it tells you for a moment and goes back to being a clock.
 
 - **Light.** One program of about 2 MB, written in Rust, with no browser engine inside. With the notch closed and nothing moving it uses 0 % CPU and about 10 MB of memory.
-- **Private.** Nothing leaves your PC except lyrics lookups, and only when you open the lyrics.
+- **Private.** Nothing leaves your PC except lyrics lookups, when you open the lyrics, and the calendars you choose to connect.
 - **Out of the way.** It never takes the keyboard on its own, and it hides during full-screen games, videos and presentations.
 
 ## Install
@@ -69,6 +69,13 @@ Type a task and press Enter. Open the planner to see the month, drag a task to a
 
 <p align="center"><img src=".github/readme/planner-en.webp" width="780" alt="The planner: December calendar on the left, the tasks of the day and those without a date on the right"></p>
 
+### Google Calendar and TickTick
+
+Connect them in Settings → Calendars and they show up next to your own tasks, on the Tasks page and in the planner. They refresh every 10 minutes.
+
+- **Google Calendar** (read-only, up to 5 calendars). On [calendar.google.com](https://calendar.google.com), on a computer: Settings → pick the calendar → *Integrate calendar* → copy the **Secret address in iCal format**. Google can take a while to put new events in that address.
+- **TickTick**. On [ticktick.com](https://ticktick.com): your avatar → Settings → Account → **API Token**. You see the tasks that have a date; checking one completes it in TickTick. To add, edit or reopen a task, click it to open TickTick.
+
 ### It tells you, then leaves
 
 Headphones, charger, low battery, a task that is due, water, Internet lost and back; and small displays for volume, brightness, Caps Lock and keyboard language. Turn off the ones you don't want.
@@ -108,12 +115,14 @@ Five styles, from solid black to liquid glass, plus one that follows Rusty Files
 | **Pomodoro** | Presets or your own lengths and names · what starts on its own · sound |
 | **Water** | Daily goal and sip size · reminders: from, until and how often |
 | **Tasks** | "It's time" alerts and how long Snooze waits |
+| **Calendars** | Connect or remove Google Calendar and TickTick · sync now |
 
 </details>
 
 ## Your privacy
 
-- The only connection Notchi makes is to [LRCLIB](https://lrclib.net), to ask for a song's lyrics (title, artist, album and length), and only when you open the lyrics.
+- On its own, Notchi only connects to [LRCLIB](https://lrclib.net), to ask for a song's lyrics (title, artist, album and length), and only when you open the lyrics.
+- If you connect a calendar, it also asks Google Calendar or TickTick directly, with no server in between. The secret address and the token are stored encrypted for your Windows user, and your events are never written to disk.
 - It never asks for administrator rights.
 - It never records what you type. To show Caps Lock and the keyboard language it looks at each key and lets it through; with those two displays off, it doesn't look at the keyboard at all.
 - Your settings and data stay in `%APPDATA%\Notchi`.

@@ -102,6 +102,10 @@ pub enum Command {
     /// Enciende o apaga los recordatorios de agua y guarda los ajustes.
     SetWaterReminders(bool),
     Todo(TodoCmd),
+    /// Completar una tarea de TickTick (`external::Item::id`).
+    CheckExternal(u64),
+    /// Abrir en el navegador algo de otra app.
+    OpenExternal(u64),
     Shelf(ShelfCmd),
     /// Abre el planificador, con esta tarea en el editor si se da.
     OpenPlanner(Option<u64>),

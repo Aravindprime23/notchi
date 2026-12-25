@@ -1,4 +1,4 @@
-//! Peticiones HTTPS mínimas (GET) sobre el `HttpClient` de WinRT
+//! Peticiones HTTPS mínimas (GET y POST de JSON) sobre el `HttpClient` de WinRT
 //! (`Windows.Web.Http`).
 //!
 //! Cada llamada bloquea hasta que llega la respuesta (cabeceras y cuerpo) o
@@ -15,9 +15,9 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use windows::core::{h, RuntimeType, HSTRING};
 use windows::Foundation::{AsyncOperationWithProgressCompletedHandler, AsyncStatus, IAsyncOperationWithProgress, Uri};
-use windows::Storage::Streams::{DataReader, IBuffer};
+use windows::Storage::Streams::{DataReader, IBuffer, UnicodeEncoding};
 use windows::Web::Http::Filters::{HttpBaseProtocolFilter, HttpCacheReadBehavior, HttpCacheWriteBehavior, HttpCookieUsageBehavior};
-use windows::Web::Http::{HttpClient, HttpResponseMessage, IHttpContent};
+use windows::Web::Http::{HttpClient, HttpMethod, HttpRequestMessage, HttpResponseMessage, HttpStringContent, IHttpContent};
 use windows::Win32::Foundation::RPC_E_CHANGED_MODE;
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
 
@@ -117,6 +117,8 @@ fn filter() -> windows::core::Result<HttpBaseProtocolFilter> {
     }
     let _ = f.SetCookieUsageBehavior(HttpCookieUsageBehavior::NoCookies);
     let _ = f.SetAutomaticDecompression(true);
+    // Un 401 es una respuesta, no una ventana que pida la contraseña.
+    let _ = f.SetAllowUI(false);
     Ok(f)
 }
 
@@ -146,6 +148,32 @@ impl Client {
         let deadline = Instant::now() + timeout;
         let uri = Uri::CreateUri(&HSTRING::from(url)).map_err(|e| other("invalid URL", &e))?;
         let op = self.http.GetAsync(&uri).map_err(classify)?;
+        let resp = wait(&op, deadline)?;
+        let out = read_response(&resp, deadline);
+        let _ = resp.Close();
+        out
+    }
+
+    /// POST de `json` (vacío: sin cuerpo) a `url` con un token `Bearer`.
+    pub fn post_json(&self, url: &str, token: &str, json: &str, timeout: Duration) -> Result<Response, FetchError> {
+        let deadline = Instant::now() + timeout;
+        let bad = |e: windows::core::Error| other("invalid request", &e);
+        let uri = Uri::CreateUri(&HSTRING::from(url)).map_err(bad)?;
+        let req = HttpRequestMessage::Create(&HttpMethod::Post().map_err(bad)?, &uri).map_err(bad)?;
+        let auth = HSTRING::from(format!("Bearer {token}"));
+        req.Headers()
+            .and_then(|h| h.TryAppendWithoutValidation(h!("Authorization"), &auth))
+            .map_err(bad)?;
+        if !json.is_empty() {
+            let body = HttpStringContent::CreateFromStringWithEncodingAndMediaType(
+                &HSTRING::from(json),
+                UnicodeEncoding::Utf8,
+                h!("application/json"),
+            )
+            .map_err(bad)?;
+            req.SetContent(&body).map_err(bad)?;
+        }
+        let op = self.http.SendRequestAsync(&req).map_err(classify)?;
         let resp = wait(&op, deadline)?;
         let out = read_response(&resp, deadline);
         let _ = resp.Close();

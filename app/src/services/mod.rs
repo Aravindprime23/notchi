@@ -5,6 +5,7 @@ pub mod audio;
 pub mod backdrop;
 pub mod bluetooth;
 pub mod brightness;
+pub mod calendar;
 pub mod clipboard;
 pub mod fullscreen;
 pub mod gamepad;

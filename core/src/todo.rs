@@ -581,11 +581,12 @@ pub fn parse_quick_add(s: &str) -> Option<(String, bool)> {
 
 // ---------------------------------------------------------------- vistas
 
-/// De dónde sale una cosa del día. Las citas de calendarios de otras apps
-/// (fase 6 de la hoja de ruta) entrarán como otra fuente.
+/// De dónde sale una cosa del día.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EntrySource {
     Task(u64),
+    /// De Google Calendar o TickTick (`external::Item::id`).
+    External(u64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -596,6 +597,8 @@ pub enum EntryState {
     Done,
     /// Una ocurrencia futura de una repetida, calculada (D69).
     Projected,
+    /// Un evento de calendario: pasa, no se hace.
+    Event,
 }
 
 /// Una fila de una lista del día, lista para dibujar.
@@ -1266,7 +1269,7 @@ mod tests {
     fn ids(v: &[DayEntry]) -> Vec<u64> {
         v.iter()
             .map(|e| match e.source {
-                EntrySource::Task(id) => id,
+                EntrySource::Task(id) | EntrySource::External(id) => id,
             })
             .collect()
     }
@@ -1596,7 +1599,7 @@ mod tests {
     fn entry_ids(v: &[DayEntry]) -> Vec<(u64, EntryState)> {
         v.iter()
             .map(|e| match e.source {
-                EntrySource::Task(id) => (id, e.state),
+                EntrySource::Task(id) | EntrySource::External(id) => (id, e.state),
             })
             .collect()
     }

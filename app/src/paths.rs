@@ -45,6 +45,11 @@ pub fn clipboard_path() -> PathBuf {
     data_dir().join("clipboard.json")
 }
 
+/// Las cuentas de calendario, cifradas (`accounts.rs`).
+pub fn accounts_path() -> PathBuf {
+    data_dir().join("accounts.dat")
+}
+
 pub fn log_path() -> PathBuf {
     cache_dir().join("notchi.log")
 }

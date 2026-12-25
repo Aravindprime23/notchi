@@ -203,7 +203,7 @@ fn lists(ui: &mut Ui, st: &mut AppState, l: &PlannerLayout, body: Rect, today: D
     let heading = TextStyle::new(TITLE_SIZE).weight(Weight::Semibold);
     ui.c.text(&fmt_heading(p.selected), at(l.day_title), &heading);
     let full = st.store.todo.open_count() >= MAX_OPEN;
-    let entries = st.store.todo.day_view(p.selected, today);
+    let entries = st.external.day_view(&st.store.todo, p.selected, today);
     let day_rows = at(l.day_rows);
     let day = list(ui, "planner.day", &entries, day_rows, &mut p.day_scroll, (today, p.selected), cmds);
     if entries.is_empty() {
@@ -542,7 +542,7 @@ fn overlays(ui: &mut Ui, st: &mut AppState, l: &PlannerLayout, body: Rect, id: u
 /// vacíos; la rueda la desplaza de elemento en elemento.
 fn week(ui: &mut Ui, st: &mut AppState, l: &PlannerLayout, body: Rect, today: Date, cmds: &mut Vec<Command>) {
     let r = l.agenda.offset(body.x, body.y);
-    let days = st.store.todo.agenda(today, 7);
+    let days = st.external.agenda(&st.store.todo, today, 7);
     let p = &mut st.ui.planner;
     if days.is_empty() {
         let empty = TextStyle::new(SECTION_SIZE).color(palette::TEXT_DIM).center();
@@ -583,13 +583,15 @@ fn week(ui: &mut Ui, st: &mut AppState, l: &PlannerLayout, body: Rect, today: Da
             (d, None) => ui.c.text(&fmt_heading(*d), row, &heading),
             (d, Some(e)) => {
                 let resp = entry_row(ui, wid_n("planner.week", d.days() as u64), e, row, today, ROW_SIZE);
-                let EntrySource::Task(id) = e.source;
                 if resp.toggled {
                     cmds.extend(check_cmd(e, *d));
                 }
                 if p.drag.is_none() {
                     if resp.opened {
-                        p.editing = Some(id);
+                        match e.source {
+                            EntrySource::Task(id) => p.editing = Some(id),
+                            EntrySource::External(id) => cmds.push(Command::OpenExternal(id)),
+                        }
                     }
                     p.drag = drag_start(e, &resp);
                 }
@@ -616,7 +618,10 @@ fn drag_start(e: &DayEntry, resp: &RowResp) -> Option<Drag> {
         return None;
     }
     let (dx, dy) = resp.drag?;
-    let EntrySource::Task(id) = e.source;
+    // Lo de otras apps no se mueve desde aquí.
+    let EntrySource::Task(id) = e.source else {
+        return None;
+    };
     is_drag(dx, dy).then(|| Drag {
         id,
         title: e.title.to_string(),
@@ -735,11 +740,11 @@ fn calendar(ui: &mut Ui, st: &mut AppState, l: &PlannerLayout, body: Rect, today
     }
     let p = &mut st.ui.planner;
     let days = month_grid(p.year, p.month);
-    let todo = &st.store.todo;
+    let (todo, external) = (&st.store.todo, &st.external);
     let marks = p
         .marks
         .get((st.store_rev, days[0], days.len(), today), || {
-            todo.marks(days[0], days.len(), today)
+            external.marks(todo, days[0], days.len(), today)
         })
         .clone();
     let mut picked = None;
@@ -813,12 +818,14 @@ fn list(
     for (i, e) in entries.iter().skip(*scroll).take(fit).enumerate() {
         let row = Rect::new(r.x, r.y + i as f32 * ROW_H, r.w, ROW_H);
         let resp = entry_row(ui, wid(key), e, row, today, ROW_SIZE);
-        let EntrySource::Task(id) = e.source;
         if resp.toggled {
             cmds.extend(check_cmd(e, day));
         }
         if resp.opened {
-            out.opened = Some(id);
+            match e.source {
+                EntrySource::Task(id) => out.opened = Some(id),
+                EntrySource::External(id) => cmds.push(Command::OpenExternal(id)),
+            }
         }
         out.drag = out.drag.or(drag_start(e, &resp));
     }
@@ -846,6 +853,7 @@ mod tests {
             (EntryState::Overdue(past), true),
             (EntryState::Done, false),
             (EntryState::Projected, false),
+            (EntryState::Event, false),
         ] {
             let e = DayEntry {
                 source: EntrySource::Task(1),

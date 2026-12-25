@@ -249,7 +249,7 @@ pub struct AppState {
     pub page: PageKind,
     pub ui: PageUiState,
     pub cmds: Vec<Command>,
-    /// Sube con cada cambio de `store` que se guarda: las vistas calculadas
+    /// Sube con cada cambio de `store` que se guarda o de `external`: las vistas calculadas
     /// de las tareas se rehacen solo entonces (O25).
     pub store_rev: u64,
     /// Lo que mide el texto del notch cerrado con la fecha (D126): lo apunta
@@ -293,6 +293,10 @@ pub struct AppState {
     /// El historial del portapapeles (D142): en memoria; en `clipboard.json`
     /// solo con `keep_clipboard`.
     pub clips: notchi_core::cliphist::ClipHistory,
+    /// Lo de Google Calendar y TickTick; solo en memoria.
+    pub external: notchi_core::external::External,
+    /// Cómo van esas cuentas, para la ventana de ajustes.
+    pub calendars: crate::services::calendar::CalendarView,
 }
 
 impl AppState {
@@ -335,6 +339,8 @@ impl AppState {
             devices_round_s: None,
             shelf_thumbs: std::collections::HashMap::new(),
             clips: Default::default(),
+            external: Default::default(),
+            calendars: Default::default(),
         }
     }
 

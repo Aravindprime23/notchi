@@ -13,6 +13,7 @@ use crate::island::{shoulder_for, Geom, Island, HIT_MARGIN, MAX_SHOULDER};
 use crate::pages::{self, PageKind};
 use crate::saver::Saver;
 use crate::services;
+use crate::services::calendar::{CalendarCmd, CalendarNews, CalendarService, CalendarView, Status};
 use crate::services::shelf_worker;
 use crate::state::{self, AppState, HudKind, LyricsStatus, Mode, PeekKind};
 use crate::tray::{self, Tray};
@@ -24,6 +25,7 @@ use notchi_core::alerts::{next_alert, Alert, TaskAlerts};
 use notchi_core::datetime::Date;
 use notchi_core::datetime::LocalDateTime;
 use notchi_core::equalizer;
+use notchi_core::external::Source;
 use notchi_core::frametime::ambient_divisor;
 use notchi_core::geom::{palette, Color, Point, Rect};
 use notchi_core::glass_prefs::GlassPrefs;
@@ -444,6 +446,12 @@ pub struct App {
     saver: Saver,
     /// Si la ventana auxiliar escucha `WM_CLIPBOARDUPDATE` (D142).
     clip_listening: bool,
+    /// Las cuentas de Google Calendar y TickTick, y cuántas veces cambiaron:
+    /// lo que llegue de las de antes se ignora.
+    accounts: notchi_core::external::Accounts,
+    accounts_gen: u64,
+    /// En marcha solo con alguna cuenta.
+    calendar: Option<CalendarService>,
     /// Ya se anotó que `data.json` es grande (O42).
     big_store_logged: bool,
     /// Cuándo vence el `TIMER_POMODORO` armado (reloj de pared), para no
@@ -612,6 +620,9 @@ impl App {
             saved_store_hash: None,
             saver: Saver::default(),
             clip_listening: false,
+            accounts: Default::default(),
+            accounts_gen: 0,
+            calendar: None,
             big_store_logged: false,
             pomodoro_due: None,
             dbl_press: false,
@@ -685,6 +696,8 @@ impl App {
                 Err(e) => pwarn!("fullscreen: service not started ({e})"),
             }
         }
+        self.accounts = crate::accounts::load();
+        self.reset_calendar_view();
         // Los servicios, cuando el primer frame ya salió (O41): crearlos
         // (COM, WinRT, sus hilos) no compite con él.
         unsafe {
@@ -1468,6 +1481,7 @@ impl App {
                 }
                 if self.services.is_none() {
                     self.services = Some(services::Services::start(&self.sink, &needs(&self.st.settings)));
+                    self.sync_calendar_service();
                 }
             }
             TIMER_MINUTE => {
@@ -1721,11 +1735,15 @@ impl App {
                 }
             }
             AppEvent::SimAskAutostart => self.offer_system(PeekKind::AskAutostart),
+            AppEvent::Calendar(news) => self.calendar_news(news),
             AppEvent::Resumed => {
                 self.resumed_at = Some(clock::mono());
                 // Al despertar, una ronda de batería (spec de dispositivos, 5.3).
                 if let Some(s) = &self.services {
                     s.refresh_devices();
+                }
+                if let Some(c) = &self.calendar {
+                    c.sync();
                 }
                 self.net.forget();
                 self.net_news(None);
@@ -3072,6 +3090,124 @@ impl App {
         }
     }
 
+    // ------------------------------------------- Google Calendar y TickTick
+
+    /// Las cuentas conectadas, todas a la espera de noticias.
+    fn reset_calendar_view(&mut self) {
+        self.st.calendars = CalendarView {
+            google: self.accounts.google.iter().map(|_| Default::default()).collect(),
+            ticktick: self.accounts.ticktick.as_ref().map(|_| Status::Syncing),
+        };
+    }
+
+    /// El servicio, en marcha solo si hay alguna cuenta y con las de ahora.
+    fn sync_calendar_service(&mut self) {
+        if self.accounts.is_empty() {
+            self.calendar = None;
+            return;
+        }
+        let (accounts, gen) = (self.accounts.clone(), self.accounts_gen);
+        match &self.calendar {
+            Some(c) => c.set_accounts(accounts, gen),
+            None => match CalendarService::start(self.sink.clone(), accounts, gen) {
+                Ok(c) => self.calendar = Some(c),
+                Err(e) => pwarn!("calendar: service not started ({e})"),
+            },
+        }
+    }
+
+    /// Lo que se pide en Ajustes > Calendarios.
+    fn calendar_cmd(&mut self, c: CalendarCmd) {
+        match c {
+            CalendarCmd::Sync => {
+                if let Some(c) = &self.calendar {
+                    c.sync();
+                    let v = &mut self.st.calendars;
+                    v.google
+                        .iter_mut()
+                        .map(|(_, s)| s)
+                        .chain(&mut v.ticktick)
+                        .for_each(|s| *s = Status::Syncing);
+                }
+                self.refresh_settings_window();
+                return;
+            }
+            CalendarCmd::AddGoogle(url) => {
+                let g = &mut self.accounts.google;
+                if g.contains(&url) || g.len() >= notchi_core::external::MAX_CALENDARS {
+                    return;
+                }
+                g.push(url);
+            }
+            CalendarCmd::RemoveGoogle(i) => {
+                if i >= self.accounts.google.len() {
+                    return;
+                }
+                self.accounts.google.remove(i);
+                // Lo de los otros calendarios vuelve con la próxima respuesta.
+                self.st.external.clear(Source::Google);
+            }
+            CalendarCmd::TickTick(token) => {
+                self.accounts.ticktick = token;
+                self.st.external.clear(Source::TickTick);
+            }
+        }
+        self.accounts_gen += 1;
+        pinfo!("calendar: accounts changed ({:?})", self.accounts);
+        if let Err(e) = crate::accounts::save(&self.accounts) {
+            pwarn!("accounts: not saved ({e})");
+        }
+        self.reset_calendar_view();
+        self.sync_calendar_service();
+        self.external_changed();
+    }
+
+    /// Lo que llegó de Google Calendar o TickTick.
+    fn calendar_news(&mut self, news: CalendarNews) {
+        let now = clock::local_now();
+        match news {
+            CalendarNews::Google { gen, items, calendars } if gen == self.accounts_gen => {
+                self.st.external.set(Source::Google, items);
+                self.st.calendars.google = calendars
+                    .into_iter()
+                    .map(|(name, e)| (name, e.map_or(Status::Ok(now), Status::Failed)))
+                    .collect();
+            }
+            CalendarNews::TickTick { gen, result } if gen == self.accounts_gen => {
+                self.st.calendars.ticktick = Some(match result {
+                    Ok(items) => {
+                        self.st.external.set(Source::TickTick, items);
+                        Status::Ok(now)
+                    }
+                    Err(e) => Status::Failed(e),
+                });
+            }
+            CalendarNews::CompleteFailed { gen, id, error } if gen == self.accounts_gen => {
+                self.st.external.uncheck(id);
+                self.st.calendars.ticktick = Some(Status::Failed(error));
+            }
+            _ => return,
+        }
+        self.external_changed();
+    }
+
+    /// Marca una tarea de TickTick: se ve hecha ya; si TickTick no la
+    /// completa, vuelve.
+    fn check_external(&mut self, id: u64) {
+        let Some(c) = &self.calendar else { return };
+        if let Some(task) = self.st.external.check(id, Date::of(&clock::local_now())) {
+            c.complete(id, task);
+            self.external_changed();
+        }
+    }
+
+    /// Las vistas de las tareas se rehacen (O25); no hay nada que guardar.
+    fn external_changed(&mut self) {
+        self.st.store_rev += 1;
+        self.request_frame();
+        self.refresh_settings_window();
+    }
+
     /// Abre la ventana de ajustes, o la trae al frente si ya está (D106).
     fn open_settings(&mut self) {
         if let Some(w) = &self.settings_win {
@@ -3095,12 +3231,17 @@ impl App {
         if msg == WM_PAINT {
             let settings = shown_settings(&self.st.settings, self.st.autostart);
             win.set_devices(self.st.devices.all());
+            win.set_calendars(self.st.calendars.clone());
             let new = win.paint(&settings, clock::mono());
             // Un deslizador del cristal que se arrastra: el notch lo enseña
             // sin guardarlo; al soltarlo, `apply_settings` lo aplica (D133).
+            let calendar = win.take_calendar_cmd();
             let preview = win.take_preview().and_then(|s| s.glass_prefs(s.style).copied());
             if let Some(new) = new {
                 self.apply_settings(new);
+            }
+            if let Some(c) = calendar {
+                self.calendar_cmd(c);
             }
             if preview != self.glass_preview {
                 self.glass_preview = preview;
@@ -3626,6 +3767,12 @@ impl App {
                     }
                 }
                 Command::Todo(c) => self.todo_cmd(c),
+                Command::CheckExternal(id) => self.check_external(id),
+                Command::OpenExternal(id) => {
+                    if let Some(i) = self.st.external.item(id) {
+                        crate::shell::open_calendar_page(&services::calendar::web_page(i));
+                    }
+                }
                 Command::Shelf(c) => self.shelf_cmd(c),
                 Command::OpenPlanner(task) => self.open_planner(task),
                 Command::OpenSettings => {

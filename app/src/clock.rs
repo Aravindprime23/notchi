@@ -1,9 +1,11 @@
 //! Relojes: segundos monotónicos para animación y temporizadores, hora local para mostrar.
 
-use notchi_core::datetime::LocalDateTime;
+use notchi_core::datetime::{civil_from_days, LocalDateTime};
 use std::sync::OnceLock;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTimeEx;
 
 static START: OnceLock<Instant> = OnceLock::new();
 
@@ -36,7 +38,31 @@ pub fn wall() -> f64 {
 }
 
 pub fn local_now() -> LocalDateTime {
-    let st = unsafe { GetLocalTime() };
+    from_system(&unsafe { GetLocalTime() })
+}
+
+/// Segundos Unix → hora del PC, con el horario de verano de esa fecha (no el
+/// de ahora). Si Windows no sabe, en UTC.
+pub fn local_from_unix(secs: i64) -> LocalDateTime {
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let s = secs.rem_euclid(86_400);
+    let utc = SYSTEMTIME {
+        wYear: y.clamp(1601, 30_827) as u16,
+        wMonth: m as u16,
+        wDay: d as u16,
+        wHour: (s / 3600) as u16,
+        wMinute: (s / 60 % 60) as u16,
+        wSecond: (s % 60) as u16,
+        ..Default::default()
+    };
+    let mut local = SYSTEMTIME::default();
+    match unsafe { SystemTimeToTzSpecificLocalTimeEx(None, &utc, &mut local) } {
+        Ok(()) => from_system(&local),
+        Err(_) => from_system(&utc),
+    }
+}
+
+fn from_system(st: &SYSTEMTIME) -> LocalDateTime {
     LocalDateTime {
         year: st.wYear as i32,
         month: st.wMonth as u8,

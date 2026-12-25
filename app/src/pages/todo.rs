@@ -67,26 +67,34 @@ pub struct RowResp {
 /// está hecha) y a la derecha la hora, o la fecha en rojo si está atrasada.
 /// `key` separa los ids de los widgets de cada lista.
 pub fn entry_row(ui: &mut Ui, key: WidgetId, e: &DayEntry, r: Rect, today: Date, size: f32) -> RowResp {
-    let EntrySource::Task(id) = e.source;
+    let (EntrySource::Task(id) | EntrySource::External(id)) = e.source;
     let check_r = Rect::new(r.x, r.y, CHECK_W, r.h);
     let title_r = Rect::new(r.x + CHECK_W, r.y, (r.w - CHECK_W - LABEL_W).max(0.0), r.h);
     let label_r = Rect::new(r.right() - LABEL_W, r.y, LABEL_W, r.h);
     let done = e.state == EntryState::Done;
     // Una ocurrencia futura de una repetida: atenuada y sin check (D69).
     let projected = e.state == EntryState::Projected;
+    // Un evento pasa, no se hace: lleva un calendario en vez del check.
+    let event = e.state == EntryState::Event;
     let fade = if projected { PROJECTED_ALPHA } else { 1.0 };
 
     let title = ui.button(wid_in(key, ".title", id), title_r);
     if title.hovered {
         ui.c.fill_rrect(r, 6.0, Color::white(0.06));
     }
-    let check = if projected {
+    let check = if projected || event {
         Default::default()
     } else {
         ui.button(wid_in(key, ".check", id), check_r)
     };
     let color = e.color.color();
-    let icon = if done { Icon::CheckCircle } else { Icon::Circle };
+    let icon = if done {
+        Icon::CheckCircle
+    } else if event {
+        Icon::Calendar
+    } else {
+        Icon::Circle
+    };
     let icon_color = if check.hovered { color } else { color.mul_alpha(0.85 * fade) };
     ui.c.icon(icon, Rect::from_center(check_r.center(), CHECK_ICON, CHECK_ICON), icon_color);
 
@@ -121,12 +129,18 @@ pub fn entry_row(ui: &mut Ui, key: WidgetId, e: &DayEntry, r: Rect, today: Date,
 
 /// Lo que hace el check de una fila del día `day`: una hecha se reabre (en
 /// una repetida, se quita la marca de ese día); una abierta o atrasada se
-/// marca; una ocurrencia futura no hace nada (D68, D69).
+/// marca; una ocurrencia futura no hace nada (D68, D69). Una tarea de
+/// TickTick solo se puede completar: reabrirla se hace allí.
 pub fn check_cmd(e: &DayEntry, day: Date) -> Option<Command> {
-    let EntrySource::Task(id) = e.source;
+    let id = match e.source {
+        EntrySource::Task(id) => id,
+        EntrySource::External(id) => {
+            return matches!(e.state, EntryState::Open | EntryState::Overdue(_)).then_some(Command::CheckExternal(id));
+        }
+    };
     match e.state {
         EntryState::Done => Some(Command::Todo(TodoCmd::Uncheck(id, day))),
-        EntryState::Projected => None,
+        EntryState::Projected | EntryState::Event => None,
         EntryState::Open | EntryState::Overdue(_) => Some(Command::Todo(TodoCmd::Check(id))),
     }
 }
@@ -144,8 +158,8 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
         let st = TextStyle::new(COUNTER_SIZE).color(palette::RED);
         ui.c.text(&format!("{FULL} ({MAX_OPEN})"), at(COUNTER), &st);
     } else {
-        let todo = &st.store.todo;
-        let (done, total) = *st.ui.todo.counter.get((st.store_rev, today), || todo.counter(today));
+        let (todo, external) = (&st.store.todo, &st.external);
+        let (done, total) = *st.ui.todo.counter.get((st.store_rev, today), || external.counter(todo, today));
         let counter = TextStyle::new(COUNTER_SIZE).color(palette::TEXT_DIM);
         ui.c.text(&format!("{done}/{total} {TODAY}"), at(COUNTER), &counter);
     }
@@ -173,7 +187,7 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
     }
 
     let rows = at(ROWS);
-    let entries = st.store.todo.today_view(today);
+    let entries = st.external.today_view(&st.store.todo, today, st.local.minute_of_day() as u16);
     let scroll = &mut st.ui.todo.scroll;
     let max_scroll = entries.len().saturating_sub(VISIBLE_ROWS);
     // La rueda sobre la lista solo la desplaza si no cabe; si cabe, cambia
@@ -194,13 +208,16 @@ pub fn draw(ui: &mut Ui, st: &mut AppState, body: Rect) {
     for (i, e) in entries.iter().skip(*scroll).take(VISIBLE_ROWS).enumerate() {
         let r = Rect::new(rows.x, rows.y + i as f32 * ROW_H, rows.w, ROW_H);
         let resp = entry_row(ui, wid("todo"), e, r, today, ROW_SIZE);
-        let EntrySource::Task(id) = e.source;
         if resp.toggled {
             cmds.extend(check_cmd(e, today));
         }
-        // El título abre el planificador con la tarea en el editor.
+        // El título abre el planificador con la tarea en el editor; el de
+        // otra app, su página.
         if resp.opened {
-            cmds.push(Command::OpenPlanner(Some(id)));
+            cmds.push(match e.source {
+                EntrySource::Task(id) => Command::OpenPlanner(Some(id)),
+                EntrySource::External(id) => Command::OpenExternal(id),
+            });
         }
     }
     st.cmds.extend(cmds);

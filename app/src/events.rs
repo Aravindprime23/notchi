@@ -136,6 +136,8 @@ pub enum AppEvent {
     Foreground,
     /// El PC volvió de suspensión.
     Resumed,
+    /// Google Calendar o TickTick contestaron.
+    Calendar(crate::services::calendar::CalendarNews),
     /// Solo en pruebas (`STABAR_SIMULATE`): la pregunta de arranque con
     /// Windows de un complemento (D148), sin mirar la clave Run.
     SimAskAutostart,

@@ -10,11 +10,13 @@ use super::Section;
 use notchi_core::i18n::{choice_index, from_choice, Lang, Text};
 use notchi_core::t;
 
+mod calendar;
 mod glass_controls;
 use crate::gfx::{TextStyle, Weight};
 use crate::icons::Icon;
 use crate::ui::{wid, wid_n, CursorKind, FieldLook, Ui};
 use crate::window::Display;
+pub use calendar::CalendarPane;
 use notchi_core::geom::{Color, Rect};
 use notchi_core::pomodoro::{phase_name, Phase, Preset};
 use notchi_core::settings::{
@@ -108,6 +110,7 @@ pub fn draw(
     settings: &Settings,
     displays: &[Display],
     devices: &[notchi_core::devices::Device],
+    calendars: &mut CalendarPane,
 ) -> (Option<Settings>, f32) {
     let c = ctl.c();
     let mut s = settings.clone();
@@ -135,6 +138,7 @@ pub fn draw(
         Section::Pomodoro => pomodoro(ui, ctl, &mut p, &mut s),
         Section::Water => water(ui, ctl, &mut p, &mut s),
         Section::Todo => todo(ui, ctl, &mut p, &mut s),
+        Section::Calendars => calendar::draw(ui, ctl, &mut p, calendars),
         Section::About => about(ui, ctl, &mut p),
     }
     let content_h = p.y + scroll - CARD_GAP + PAD;

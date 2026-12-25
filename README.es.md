@@ -20,7 +20,7 @@ Su música, sus tiempos, sus tareas, sus archivos y sus baterías, a un vistazo 
 Cerrado es un reloj pequeño con la batería. Al llevar el puntero encima se abre, y la rueda cambia de página. Cuando pasa algo, como enchufar el cargador, lo cuenta un momento y vuelve a ser un reloj.
 
 - **Ligero.** Un solo programa de unos 2 MB, escrito en Rust y sin motor web dentro. Con el notch cerrado y nada moviéndose gasta 0 % de CPU y unos 10 MB de memoria.
-- **Privado.** Nada sale de su PC salvo la búsqueda de letras, y solo cuando abre las letras.
+- **Privado.** Nada sale de su PC salvo la búsqueda de letras, cuando abre las letras, y los calendarios que usted decida conectar.
 - **No estorba.** Nunca coge el teclado por su cuenta, y se esconde con juegos, vídeos y presentaciones a pantalla completa.
 
 ## Instalar
@@ -69,6 +69,13 @@ Escriba una tarea y pulse Enter. El planificador enseña el mes: arrastre una ta
 
 <p align="center"><img src=".github/readme/planner-es.webp" width="780" alt="El planificador: el calendario de diciembre a la izquierda; a la derecha, las tareas del día y las que no tienen fecha"></p>
 
+### Google Calendar y TickTick
+
+Conéctelos en Configuración → Calendarios y aparecen junto a sus tareas, en la página Tareas y en el planificador. Se actualizan cada 10 minutos.
+
+- **Google Calendar** (solo lectura, hasta 5 calendarios). En [calendar.google.com](https://calendar.google.com), en un ordenador: Configuración → elija el calendario → *Integrar el calendario* → copie la **Dirección secreta en formato iCal**. Google puede tardar en poner ahí los eventos nuevos.
+- **TickTick**. En [ticktick.com](https://ticktick.com): su foto → Configuración → Cuenta → **API Token**. Se ven las tareas con fecha; marcar una la completa en TickTick. Para añadir, editar o reabrir una, púlsela y se abre TickTick.
+
 ### Avisa y se va
 
 Auriculares, cargador, batería baja, una tarea a su hora, el agua, Internet perdido y recuperado; y el volumen, el brillo, Bloq Mayús y el idioma del teclado. Apague los que no quiera.
@@ -108,12 +115,14 @@ Cinco estilos, del negro liso al cristal líquido, y uno más que sigue el fondo
 | **Pomodoro** | Preajustes o sus propias duraciones y nombres · qué empieza solo · sonido |
 | **Agua** | Objetivo diario y tamaño del trago · recordatorios: desde, hasta y cada cuánto |
 | **Tareas** | Avisos de «Es la hora» y cuánto espera Posponer |
+| **Calendarios** | Conectar o quitar Google Calendar y TickTick · sincronizar ahora |
 
 </details>
 
 ## Su privacidad
 
-- La única conexión que hace Notchi es a [LRCLIB](https://lrclib.net), para pedir la letra de una canción (título, artista, álbum y duración), y solo cuando abre las letras.
+- Por su cuenta, Notchi solo se conecta a [LRCLIB](https://lrclib.net), para pedir la letra de una canción (título, artista, álbum y duración), y solo cuando abre las letras.
+- Si conecta un calendario, también pregunta directamente a Google Calendar o a TickTick, sin ningún servidor en medio. La dirección secreta y el token se guardan cifrados para su usuario de Windows, y sus eventos nunca se escriben en el disco.
 - Nunca pide permisos de administrador.
 - Nunca guarda lo que escribe. Para enseñar Bloq Mayús y el idioma del teclado mira cada tecla y la deja pasar; con esos dos avisos apagados, no mira el teclado.
 - Sus ajustes y datos se quedan en `%APPDATA%\Notchi`.

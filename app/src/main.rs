@@ -9,6 +9,7 @@
 
 #[macro_use]
 mod plog;
+mod accounts;
 mod activities;
 mod addon;
 mod app;

@@ -55,6 +55,21 @@ fn openable(path: &str) -> bool {
     false
 }
 
+/// Las páginas que se pueden abrir en el navegador.
+fn is_calendar_page(url: &str) -> bool {
+    let site = ["https://ticktick.com/", "https://calendar.google.com/"];
+    site.iter().any(|s| url.starts_with(s)) && url.bytes().all(|b| b.is_ascii_graphic() && b != b'"')
+}
+
+/// Abre en el navegador una página de TickTick o de Google Calendar.
+pub fn open_calendar_page(url: &str) {
+    if is_calendar_page(url) {
+        launch(url, false);
+    } else {
+        crate::pwarn!("shell: open refused (not a calendar page)");
+    }
+}
+
 /// Abre un archivo o una carpeta con su programa, sin esperar.
 pub fn open(path: &str) {
     // Una app de la carpeta "Aplicaciones" (`shell:AppsFolder\id`, D131) no
@@ -64,6 +79,11 @@ pub fn open(path: &str) {
         crate::pwarn!("shell: open refused (not an absolute path)");
         return;
     }
+    launch(path, !shell_app);
+}
+
+/// `ShellExecute` en un hilo; con `on_disk`, solo si `path` existe.
+fn launch(path: &str, on_disk: bool) {
     if IN_FLIGHT.fetch_add(1, Ordering::SeqCst) >= MAX_IN_FLIGHT {
         IN_FLIGHT.fetch_sub(1, Ordering::SeqCst);
         crate::pwarn!("shell: open refused ({MAX_IN_FLIGHT} calls still running)");
@@ -73,7 +93,7 @@ pub fn open(path: &str) {
     let spawned = std::thread::Builder::new().name("notchi-shell".into()).spawn(move || {
         unsafe {
             let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).is_ok();
-            if !shell_app && std::fs::metadata(&target).is_err() {
+            if on_disk && std::fs::metadata(&target).is_err() {
                 crate::pwarn!("shell: open refused (not found)");
             } else {
                 // El clic fue en el notch, que nunca se activa: sin esto, lo

@@ -61,11 +61,13 @@ pub enum Section {
     Pomodoro,
     Water,
     Todo,
+    /// Google Calendar y TickTick.
+    Calendars,
     About,
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [
+    pub const ALL: [Section; 13] = [
         Section::General,
         Section::Display,
         Section::Appearance,
@@ -77,6 +79,7 @@ impl Section {
         Section::Pomodoro,
         Section::Water,
         Section::Todo,
+        Section::Calendars,
         Section::About,
     ];
 
@@ -93,6 +96,7 @@ impl Section {
             Section::Pomodoro => "Pomodoro",
             Section::Water => t!("Agua", "Water"),
             Section::Todo => t!("Tareas", "Tasks"),
+            Section::Calendars => t!("Calendarios", "Calendars"),
             Section::About => t!("Acerca de", "About"),
         }
     }
@@ -110,6 +114,7 @@ impl Section {
             Section::Pomodoro => Icon::Timer,
             Section::Water => Icon::Drop,
             Section::Todo => Icon::ListChecks,
+            Section::Calendars => Icon::Calendar,
             Section::About => Icon::Info,
         }
     }
@@ -189,6 +194,7 @@ pub struct SettingsWindow {
     displays: Vec<Display>,
     /// Los dispositivos con batería que ve la app (`set_devices`).
     devices: Vec<notchi_core::devices::Device>,
+    calendars: sections::CalendarPane,
     /// El foco del teclado acaba de moverse: el panel se desplaza hasta él.
     focus_moved: bool,
     /// Se está usando el teclado: con el foco en la lista de secciones, la
@@ -238,6 +244,7 @@ impl SettingsWindow {
             content_h: 0.0,
             displays: displays(),
             devices: Vec::new(),
+            calendars: Default::default(),
             focus_moved: false,
             keyboard: false,
         };
@@ -552,6 +559,16 @@ impl SettingsWindow {
         self.devices = devices;
     }
 
+    /// Cómo van las cuentas de la sección Calendarios; antes de `paint`.
+    pub fn set_calendars(&mut self, view: crate::services::calendar::CalendarView) {
+        self.calendars.view = view;
+    }
+
+    /// Lo que se pidió en esa sección en el último pintado.
+    pub fn take_calendar_cmd(&mut self) -> Option<crate::services::calendar::CalendarCmd> {
+        self.calendars.cmd.take()
+    }
+
     pub fn paint(&mut self, settings: &Settings, now: f64) -> Option<Settings> {
         let mut rc = RECT::default();
         unsafe {
@@ -607,6 +624,7 @@ impl SettingsWindow {
                     settings,
                     &self.displays,
                     &self.devices,
+                    &mut self.calendars,
                 );
                 ui.c.unclip();
                 self.ctl.finish(&mut ui);
@@ -762,6 +780,7 @@ mod tests {
                 "Pomodoro",
                 "Water",
                 "Tasks",
+                "Calendars",
                 "About"
             ]
         );
